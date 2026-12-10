@@ -2,7 +2,7 @@ import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState 
 import { Columns, Comments, DatabaseView, Equation, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
 import { storeFile } from './github'
 import { plain, sanitize } from './inline'
-import { Block, BlockType, Page, createPage, esc, newBlock, newDatabase, redo, toast, uid, undo, updatePage, useStore } from './store'
+import { Block, BlockType, Page, appBase, createPage, esc, newBlock, newDatabase, redo, toast, uid, undo, updatePage, useStore } from './store'
 
 export const TYPES: { type: BlockType; label: string; hint: string; icon: string; variant?: string }[] = [
   { type: 'text', label: '텍스트', hint: '', icon: 'T' },
@@ -267,6 +267,28 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
     return () => clearTimeout(t)
   }, [focusBlock])
   const barBlock = useRef('')
+  // On a phone: a row of buttons that sits on top of the keyboard while a block is being edited.
+  const [touchBar, setTouchBar] = useState<{ id: string; bottom: number } | null>(null)
+  useEffect(() => {
+    const isTouch = () => matchMedia('(pointer: coarse)').matches || innerWidth <= 720
+    const place = () => {
+      const a = document.activeElement as HTMLElement | null
+      const id = a && root.current?.contains(a) && a.classList.contains('content') ? a.dataset.id : undefined
+      const vv = window.visualViewport
+      setTouchBar(id && isTouch() ? { id, bottom: vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0 } : null)
+    }
+    const later = () => setTimeout(place, 0)
+    document.addEventListener('focusin', place)
+    document.addEventListener('focusout', later)
+    window.visualViewport?.addEventListener('resize', place)
+    window.visualViewport?.addEventListener('scroll', place)
+    return () => {
+      document.removeEventListener('focusin', place)
+      document.removeEventListener('focusout', later)
+      window.visualViewport?.removeEventListener('resize', place)
+      window.visualViewport?.removeEventListener('scroll', place)
+    }
+  }, [])
   const [pageTalk, setPageTalk] = useState(false)
   useLayoutEffect(() => {
     const f = focusNext.current
@@ -284,7 +306,9 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
       if (!s || s.isCollapsed || !s.rangeCount || !inText) return setBar(null)
       barBlock.current = (inText as HTMLElement).dataset.id ?? ''
       const r = s.getRangeAt(0).getBoundingClientRect()
-      setBar({ x: Math.max(8, Math.min(r.left, innerWidth - 340)), y: Math.max(8, r.top - 44) })
+      // On a phone the system's own copy/paste bubble sits above the selection, so ours goes below it.
+      const below = matchMedia('(pointer: coarse)').matches
+      setBar({ x: Math.max(8, Math.min(r.left, innerWidth - 340)), y: below ? r.bottom + 10 : Math.max(8, r.top - 44) })
     }
     document.addEventListener('selectionchange', f)
     return () => document.removeEventListener('selectionchange', f)
@@ -917,7 +941,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
                     {!VOID.includes(b.type) && <button onClick={() => setMenu({ ...menu, sub: 'turn' })}><span>⇄ 전환</span><small>›</small></button>}
                     {!VOID.includes(b.type) && <button onClick={() => setMenu({ ...menu, sub: 'color' })}><span>🎨 색</span><small>›</small></button>}
                     <button onClick={() => { setCommenting(b.id); setMenu(null); setSel([]) }}><span>💬 댓글</span><small>⌘⇧M</small></button>
-                    <button onClick={() => { navigator.clipboard.writeText(`${location.origin}${location.pathname}#/p/${page.id}?b=${b.id}`); toast('블록 링크를 복사했어요'); setMenu(null) }}><span>🔗 블록 링크 복사</span></button>
+                    <button onClick={() => { navigator.clipboard.writeText(`${appBase()}#/p/${page.id}?b=${b.id}`); toast('블록 링크를 복사했어요'); setMenu(null) }}><span>🔗 블록 링크 복사</span></button>
                     <button onClick={() => { targets.length > 1 ? duplicateMany(targets) : duplicate(b); setMenu(null) }}><span>⧉ 복제</span><small>⌘D</small></button>
                     <button onClick={() => { nudge(b, -1); setMenu(null) }}><span>↑ 위로 옮기기</span><small>⌘⇧↑</small></button>
                     <button onClick={() => { nudge(b, 1); setMenu(null) }}><span>↓ 아래로 옮기기</span><small>⌘⇧↓</small></button>
@@ -955,6 +979,28 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
         />
       )}
       </div>
+      {touchBar && !locked && (() => {
+        const tb = blocks.find((x) => x.id === touchBar.id)
+        if (!tb) return null
+        const keep = (fn: () => void) => ({ onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onClick: fn })
+        const stay = () => { focusNext.current = { id: tb.id, offset: caretOffset(els.current.get(tb.id)!) } }
+        return (
+          <div className="touch-bar" style={{ bottom: touchBar.bottom }}>
+            <button aria-label="아래에 블록 추가" {...keep(() => insertAfter(tb, { ...newBlock(), indent: tb.indent }))}>＋</button>
+            <button aria-label="블록 종류 바꾸기" {...keep(() => setMenu({ kind: 'block', id: tb.id, sub: 'turn' }))}>⇄</button>
+            <button aria-label="내어쓰기" {...keep(() => patch(tb.id, { indent: Math.max(0, (tb.indent ?? 0) - 1) }))}>⇤</button>
+            <button aria-label="들여쓰기" {...keep(() => patch(tb.id, { indent: Math.min(6, (tb.indent ?? 0) + 1) }))}>⇥</button>
+            <button aria-label="굵게" {...keep(() => format('bold'))}><b>B</b></button>
+            <button aria-label="기울임" {...keep(() => format('italic'))}><i>I</i></button>
+            <button aria-label="위로 옮기기" {...keep(() => { stay(); nudge(tb, -1) })}>↑</button>
+            <button aria-label="아래로 옮기기" {...keep(() => { stay(); nudge(tb, 1) })}>↓</button>
+            <button aria-label="실행 취소" {...keep(() => timeTravel(false))}>↶</button>
+            <button aria-label="다시 실행" {...keep(() => timeTravel(true))}>↷</button>
+            <button aria-label="블록 메뉴" {...keep(() => setMenu({ kind: 'block', id: tb.id }))}>⋯</button>
+            <button aria-label="키보드 닫기" {...keep(() => (document.activeElement as HTMLElement | null)?.blur())}>⌄</button>
+          </div>
+        )
+      })()}
       {rect && <div className="sel-rect" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} />}
       {menu?.kind === 'block' && <div className="click-away" onClick={() => setMenu(null)} />}
       {picker && <div className="click-away" onClick={() => setPicker(null)} />}

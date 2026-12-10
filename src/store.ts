@@ -106,6 +106,10 @@ export interface State {
 /** Shows a short message at the bottom of the screen, optionally with a way to take the action back. */
 export const toast = (text: string, undo?: () => void) => window.dispatchEvent(new CustomEvent('toast', { detail: { text, undo } }))
 
+/** Address of the web app, for links that other people open. Inside the desktop and phone apps the page has no web address of its own. */
+export const appBase = () =>
+  /^https?:$/.test(location.protocol) && location.hostname !== 'localhost' ? `${location.origin}${location.pathname}` : 'https://blackgar.github.io/blocknotes/'
+
 const KEY = 'workspace-v1'
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 export function normalizePage(p: Page): Page {

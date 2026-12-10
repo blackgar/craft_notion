@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, invite, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
-import { Page, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, toast, updatePage, useStore } from './store'
+import { Page, appBase, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, toast, updatePage, useStore } from './store'
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -104,7 +104,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
               <button aria-label="페이지 메뉴" onClick={() => setMore(!more)}>⋯</button>
               {more && (
                 <div className="menu right" onClick={() => setMore(false)}>
-                  <button onClick={() => { navigator.clipboard.writeText(location.href); toast('링크를 복사했어요') }}><span>🔗 링크 복사</span></button>
+                  <button onClick={() => { navigator.clipboard.writeText(`${appBase()}#/p/${page.id}`); toast('링크를 복사했어요') }}><span>🔗 링크 복사</span></button>
                   <button onClick={() => { const id = duplicatePage(page.id); if (id) location.hash = `#/p/${id}` }}><span>⧉ 복제</span></button>
                   <button onClick={() => navigator.clipboard.writeText([page.title, ...page.blocks.map((x) => x.text.replace(/<[^>]+>/g, ''))].join('\n'))}><span>⎘ 페이지 내용 복사</span></button>
                   <button onClick={() => setPanel('move')}><span>↪ 옮기기</span></button>

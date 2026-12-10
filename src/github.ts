@@ -1,5 +1,5 @@
 import { get, set } from 'idb-keyval'
-import { Config, Page, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, uid } from './store'
+import { Config, Page, appBase, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, uid } from './store'
 
 const API = 'https://api.github.com'
 
@@ -244,7 +244,7 @@ export async function invite(username: string, canEdit: boolean) {
 }
 
 export const shareUrl = (cfg: Config, shareId: string) =>
-  `${location.origin}${location.pathname}#/s/${cfg.login}/${cfg.publicRepo}/${shareId}`
+  `${appBase()}#/s/${cfg.login}/${cfg.publicRepo}/${shareId}`
 
 /** Writes a read-only copy of the page to the public repository and returns its link. */
 export async function publish(page: Page): Promise<{ url: string; shareId: string }> {

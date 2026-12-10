@@ -6,9 +6,17 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop": "vite build && electron .",
+    "desktop:pack": "tsc --noEmit && vite build && electron-builder --publish never",
+    "mobile:sync": "tsc --noEmit && vite build && cap sync",
+    "ios": "npm run mobile:sync && cap open ios",
+    "android": "npm run mobile:sync && cap open android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
     "@types/katex": "^0.16.8",
     "idb-keyval": "^6.2.1",
     "katex": "^0.19.1",
@@ -16,10 +24,46 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
+  },
+  "main": "desktop/main.cjs",
+  "description": "Block-based notes that sync through your own GitHub repository",
+  "author": "Blocknotes",
+  "build": {
+    "appId": "io.github.blackgar.blocknotes",
+    "productName": "Blocknotes",
+    "files": [
+      "dist/**",
+      "desktop/main.cjs"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "desktop/build"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "identity": null
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office"
+    }
   }
 }
