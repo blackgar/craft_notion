@@ -1,0 +1,86 @@
+:root {
+  --bg: #ffffff; --side: #f6f5f2; --text: #26241f; --muted: #8a867d; --line: #e6e3dc;
+  --hover: #ecebe6; --accent: #2f6f5e; --accent-text: #ffffff; --code: #f1efe9; --danger: #b3402e;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  color: var(--text); background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1c1b19; --side: #232220; --text: #e9e6df; --muted: #9a958a; --line: #34322e; --hover: #2e2c29; --accent: #6fb7a2; --accent-text: #10201b; --code: #2a2826; --danger: #e0806f; }
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+button { font: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+button:hover { background: var(--hover); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-text); }
+input { font: inherit; color: inherit; }
+a { color: inherit; text-decoration: none; }
+code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: .9em; }
+.muted { color: var(--muted); font-size: 14px; line-height: 1.6; }
+
+.app { display: flex; height: 100%; }
+.sidebar { width: 264px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.side-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 8px 16px; }
+.sidebar nav { flex: 1; overflow: auto; padding: 4px 6px; }
+.row { display: flex; align-items: center; border-radius: 6px; padding-right: 4px; min-height: 30px; }
+.row:hover, .row.on { background: var(--hover); }
+.row a { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 2px; font-size: 14px; }
+.row .twisty { padding: 2px 4px; color: var(--muted); width: 22px; }
+.row .hover { visibility: hidden; padding: 0 4px; font-size: 13px; }
+.row:hover .hover { visibility: visible; }
+.side-foot { border-top: 1px solid var(--line); padding: 8px; display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; }
+.badge { color: var(--muted); font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge.error { color: var(--danger); }
+.scrim { display: none; }
+
+main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.topbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; min-height: 46px; }
+.crumbs { flex: 1; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-toggle { display: none; }
+
+.editor { flex: 1; overflow: auto; padding: 48px max(24px, calc(50% - 360px)) 0; }
+.title { display: block; width: 100%; border: 0; outline: 0; background: none; font-size: 38px; font-weight: 700; margin: 0 0 16px; padding: 0; }
+.block { position: relative; display: flex; align-items: flex-start; gap: 8px; margin: 2px 0; line-height: 1.65; }
+.block .content { flex: 1; min-width: 0; outline: 0; white-space: pre-wrap; word-break: break-word; padding: 3px 2px; }
+.block .content:empty::before { content: attr(data-placeholder); color: var(--muted); opacity: 0; }
+.block .content:focus:empty::before { opacity: 1; }
+.block.h1 .content { font-size: 30px; font-weight: 700; margin-top: 22px; }
+.block.h2 .content { font-size: 24px; font-weight: 650; margin-top: 16px; }
+.block.h3 .content { font-size: 19px; font-weight: 650; margin-top: 10px; }
+.block.h1 .content:empty::before, .block.h2 .content:empty::before, .block.h3 .content:empty::before { opacity: 1; }
+.block.quote .content { border-left: 3px solid var(--text); padding-left: 14px; }
+.block.code .content { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; background: var(--code); border-radius: 6px; padding: 14px 16px; }
+.block input[type=checkbox] { margin: 8px 0 0; width: 16px; height: 16px; accent-color: var(--accent); }
+.block .marker { min-width: 18px; padding-top: 3px; text-align: right; color: var(--text); }
+.block .done { color: var(--muted); text-decoration: line-through; }
+.block.page { padding: 5px 6px; border-radius: 6px; font-weight: 500; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
+.block.page:hover { background: var(--hover); }
+.divider { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+.tail { height: 40vh; cursor: text; }
+.menu { position: absolute; top: 100%; left: 0; z-index: 5; width: 240px; max-height: 300px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.14); padding: 4px; }
+.menu button { display: flex; justify-content: space-between; width: 100%; text-align: left; padding: 6px 8px; }
+.menu button.on { background: var(--hover); }
+.menu small { color: var(--muted); }
+
+.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px; z-index: 20; }
+.modal { background: var(--bg); border-radius: 12px; width: 100%; max-width: 520px; max-height: 84vh; overflow: auto; padding: 20px 22px; box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+.modal-head { display: flex; justify-content: space-between; align-items: center; }
+.modal h2 { margin: 0; font-size: 20px; }
+.modal h3 { margin: 22px 0 6px; font-size: 15px; }
+.modal input:not([type=checkbox]) { border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; background: var(--bg); flex: 1; min-width: 0; }
+.modal button:not(.primary) { border-color: var(--line); }
+.field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 14px; }
+.line { display: flex; gap: 8px; align-items: center; margin: 10px 0; flex-wrap: wrap; font-size: 14px; }
+.note { background: var(--code); border-radius: 6px; padding: 8px 10px; font-size: 14px; }
+.shared { max-width: 768px; margin: 0 auto; padding: 48px 24px; }
+
+@media (max-width: 720px) {
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 10; transform: translateX(-100%); transition: transform .2s; width: min(84vw, 300px); padding-top: env(safe-area-inset-top); }
+  .nav-open .sidebar { transform: none; }
+  .nav-open .scrim { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 9; }
+  .nav-toggle { display: block; }
+  .row .hover { visibility: visible; }
+  .editor { padding-top: 20px; }
+  .title { font-size: 30px; }
+  .topbar { padding-top: max(8px, env(safe-area-inset-top)); }
+}

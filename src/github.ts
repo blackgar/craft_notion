@@ -1,0 +1,184 @@
+import { Config, Page, getState, mergePages, onEdit, setState, uid } from './store'
+
+const API = 'https://api.github.com'
+
+async function gh(token: string, path: string, init: RequestInit = {}) {
+  return fetch(API + path, {
+    ...init,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(init.headers ?? {}),
+    },
+  })
+}
+
+async function fail(r: Response, what: string): Promise<never> {
+  let msg = ''
+  try { msg = (await r.json()).message } catch { /* no body */ }
+  const hint = /personal access token/i.test(msg)
+    ? ' 이 토큰에는 필요한 권한이 없어요. Tokens (classic)에서 repo 권한으로 만든 토큰을 써 주세요.'
+    : ''
+  throw new Error(`${what} 실패 (${r.status}${msg ? `: ${msg}` : ''})${hint}`)
+}
+
+const toB64 = (s: string) => {
+  const bytes = new TextEncoder().encode(s)
+  let bin = ''
+  bytes.forEach((b) => (bin += String.fromCharCode(b)))
+  return btoa(bin)
+}
+
+async function ensureRepo(token: string, owner: string, repo: string, isPrivate: boolean, mayCreate: boolean) {
+  let r = await gh(token, `/repos/${owner}/${repo}`)
+  if (r.status === 404 && mayCreate) {
+    r = await gh(token, '/user/repos', {
+      method: 'POST',
+      body: JSON.stringify({ name: repo, private: isPrivate, auto_init: true, description: 'Blocknotes data' }),
+    })
+  }
+  if (!r.ok) await fail(r, `저장소 ${owner}/${repo} 열기`)
+  return (await r.json()) as { default_branch: string; private: boolean }
+}
+
+/** `repoInput` is `name` (own repository, created when missing) or `owner/name` (one you were invited to). */
+export async function connect(token: string, repoInput: string): Promise<Config> {
+  const u = await gh(token, '/user')
+  if (!u.ok) await fail(u, 'GitHub 로그인')
+  const login = (await u.json()).login as string
+  const [a, b] = repoInput.trim().split('/')
+  const owner = b ? a : login
+  const repo = b ?? a
+  const info = await ensureRepo(token, owner, repo, true, owner === login)
+  const cfg: Config = { token, login, owner, repo, branch: info.default_branch, publicRepo: `${repo}-public` }
+  setState({ cfg, shas: {}, dirty: Object.keys(getState().pages) })
+  await syncNow()
+  return cfg
+}
+
+export function disconnect() {
+  setState({ cfg: null, shas: {} })
+}
+
+async function putFile(cfg: Config, owner: string, repo: string, branch: string | undefined, path: string, text: string, sha?: string) {
+  const r = await gh(cfg.token, `/repos/${owner}/${repo}/contents/${path}`, {
+    method: 'PUT',
+    body: JSON.stringify({ message: `update ${path}`, content: toB64(text), sha, branch }),
+  })
+  if (r.status === 409 || r.status === 422) return null // someone else wrote first; merge on the next round
+  if (!r.ok) await fail(r, '올리기')
+  return (await r.json()).content.sha as string
+}
+
+let running = false
+let again = false
+
+export async function syncNow() {
+  const cfg = getState().cfg
+  if (!cfg) return
+  if (running) { again = true; return }
+  running = true
+  setState({ sync: { status: 'syncing', message: '동기화 중', at: Date.now() } })
+  try {
+    const base = `/repos/${cfg.owner}/${cfg.repo}`
+    const t = await gh(cfg.token, `${base}/git/trees/${cfg.branch}?recursive=1`)
+    const remote: Record<string, string> = {}
+    if (t.ok) {
+      for (const e of (await t.json()).tree as { path: string; sha: string; type: string }[]) {
+        const m = /^pages\/([0-9a-f]+)\.json$/.exec(e.path)
+        if (m && e.type === 'blob') remote[m[1]] = e.sha
+      }
+    } else if (t.status !== 404 && t.status !== 409) await fail(t, '목록 받기')
+
+    // Download what changed on GitHub.
+    for (const [id, sha] of Object.entries(remote)) {
+      if (getState().shas[id] === sha) continue
+      const r = await gh(cfg.token, `${base}/contents/pages/${id}.json?ref=${cfg.branch}`, {
+        headers: { Accept: 'application/vnd.github.raw+json' },
+      })
+      if (!r.ok) await fail(r, '내려받기')
+      const theirs = { removed: {}, ...(await r.json()) } as Page
+      const s = getState()
+      const mine = s.pages[id]
+      const isDirty = s.dirty.includes(id)
+      const page = mine && isDirty ? mergePages(mine, theirs) : theirs
+      setState({ pages: { ...s.pages, [id]: page }, shas: { ...s.shas, [id]: sha } })
+    }
+
+    // Upload what changed here, one file at a time.
+    for (const id of [...getState().dirty]) {
+      const page = getState().pages[id]
+      if (!page) continue
+      const before = page.updatedAt
+      const sha = await putFile(cfg, cfg.owner, cfg.repo, cfg.branch, `pages/${id}.json`, JSON.stringify(page, null, 1), getState().shas[id])
+      if (!sha) { again = true; continue }
+      const s = getState()
+      const still = s.pages[id]?.updatedAt !== before // edited again while uploading
+      setState({ shas: { ...s.shas, [id]: sha }, dirty: still ? s.dirty : s.dirty.filter((d) => d !== id) })
+    }
+    setState({ sync: { status: 'idle', message: '동기화됨', at: Date.now() } })
+  } catch (e) {
+    setState({ sync: { status: 'error', message: e instanceof Error ? e.message : String(e), at: Date.now() } })
+  } finally {
+    running = false
+    if (again) { again = false; setTimeout(syncNow, 1000) }
+  }
+}
+
+/** Starts background sync: after edits, every 30 s, and when the window comes back. */
+export function startSync() {
+  let timer: number | undefined
+  onEdit(() => { clearTimeout(timer); timer = window.setTimeout(syncNow, 3000) })
+  setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 30000)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow() })
+  window.addEventListener('online', syncNow)
+  syncNow()
+}
+
+/** Adds a GitHub user as a collaborator on the data repository. */
+export async function invite(username: string, canEdit: boolean) {
+  const cfg = getState().cfg
+  if (!cfg) throw new Error('먼저 GitHub를 연결하세요')
+  const r = await gh(cfg.token, `/repos/${cfg.owner}/${cfg.repo}/collaborators/${encodeURIComponent(username.trim())}`, {
+    method: 'PUT',
+    body: JSON.stringify({ permission: canEdit ? 'push' : 'pull' }),
+  })
+  if (!r.ok) await fail(r, '초대')
+}
+
+export const shareUrl = (cfg: Config, shareId: string) =>
+  `${location.origin}${location.pathname}#/s/${cfg.login}/${cfg.publicRepo}/${shareId}`
+
+/** Writes a read-only copy of the page to the public repository and returns its link. */
+export async function publish(page: Page): Promise<{ url: string; shareId: string }> {
+  const cfg = getState().cfg
+  if (!cfg) throw new Error('먼저 GitHub를 연결하세요')
+  await ensureRepo(cfg.token, cfg.login, cfg.publicRepo, false, true)
+  const shareId = page.shareId ?? uid()
+  const path = `shared/${shareId}.json`
+  const cur = await gh(cfg.token, `/repos/${cfg.login}/${cfg.publicRepo}/contents/${path}`)
+  const sha = cur.ok ? ((await cur.json()).sha as string) : undefined
+  const copy = { title: page.title, icon: page.icon, blocks: page.blocks, updatedAt: page.updatedAt }
+  const ok = await putFile(cfg, cfg.login, cfg.publicRepo, undefined, path, JSON.stringify(copy), sha)
+  if (!ok) throw new Error('공개 사본을 올리지 못했어요. 다시 시도해 주세요')
+  return { url: shareUrl(cfg, shareId), shareId }
+}
+
+export async function unpublish(shareId: string) {
+  const cfg = getState().cfg
+  if (!cfg) return
+  const path = `/repos/${cfg.login}/${cfg.publicRepo}/contents/shared/${shareId}.json`
+  const cur = await gh(cfg.token, path)
+  if (!cur.ok) return
+  const sha = (await cur.json()).sha
+  const r = await gh(cfg.token, path, { method: 'DELETE', body: JSON.stringify({ message: 'unpublish', sha }) })
+  if (!r.ok) await fail(r, '공유 끄기')
+}
+
+/** Reads a published page without signing in. */
+export async function fetchShared(owner: string, repo: string, shareId: string) {
+  const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/shared/${shareId}.json`)
+  if (!r.ok) throw new Error('공유된 페이지를 찾을 수 없어요')
+  return (await r.json()) as Pick<Page, 'title' | 'icon' | 'blocks' | 'updatedAt'>
+}
