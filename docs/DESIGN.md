@@ -143,3 +143,21 @@ GitHub **개인 액세스 토큰**을 앱 설정에 붙여 넣는다. 토큰은 
 - 동기화 간격 5초.
 
 아직 없는 것: 타임라인 보기, 수식·관계·롤업 속성, 여러 조건 필터, 열 안의 블록, 문장 속 수식, 동기화 블록, 사람 멘션과 알림, 템플릿, 가져오기·내보내기, AI. 실시간 동시 편집은 서버 없이 GitHub만 쓰는 구조에서는 5초 간격 동기화가 한계다.
+
+## 14. 데스크톱 앱과 휴대폰 앱
+
+세 가지 모두 웹과 같은 빌드(`dist`)를 그대로 담는다. 기능 차이는 없고 껍데기만 다르다.
+
+| 대상 | 방식 | 만드는 법 | 확인 상태 |
+|---|---|---|---|
+| Mac·Windows | Electron (`desktop/main.cjs`) | `npm run desktop`(실행), `npm run desktop:pack`(설치 파일, `release/`) | Mac: 실행·입력·저장·GitHub 연결 확인. Windows: 빌드만 확인 |
+| Android | Capacitor (`android/`) | `npm run android` (Android Studio 필요) | GitHub에서 APK 빌드만 확인 |
+| iPhone·iPad | Capacitor (`ios/`) | `npm run ios` (Xcode, Apple ID 필요) | GitHub에서 시뮬레이터용 빌드만 확인 |
+| 설치형 웹앱 | manifest + service worker | 브라우저의 '홈 화면에 추가' | 로컬에서 설정만 확인 |
+
+- 데스크톱: 페이지는 `app://blocknotes/` 주소로 열리고 Node 권한이 없다(sandbox). 실행 취소·전체 선택은 메뉴에 넣지 않았다(페이지가 직접 처리). 바깥 링크는 기본 브라우저로 연다.
+- 공유 링크·블록 링크는 앱 안에서도 웹 주소(`https://blackgar.github.io/blocknotes/`)로 만들어진다 (`appBase`).
+- 휴대폰: 글을 쓰는 동안 키보드 위에 도구 막대가 뜬다(블록 추가, 종류, 들여쓰기, 굵게, 위아래, 실행 취소, 메뉴).
+- GitHub Actions의 `Build apps`(직접 실행)가 Mac·Windows 설치 파일, Android APK, iOS 시뮬레이터 빌드를 만든다.
+- Capacitor는 8.6.3으로 고정한다. npm의 9.1.1은 iOS용 Swift 패키지가 아직 없어 빌드가 깨진다.
+- 서명은 하지 않았다. Mac·Windows에서 처음 열 때 경고가 뜬다.
