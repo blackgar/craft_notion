@@ -2,13 +2,22 @@ import { get, set } from 'idb-keyval'
 import { useSyncExternalStore } from 'react'
 
 export type BlockType =
-  | 'text' | 'h1' | 'h2' | 'h3' | 'todo' | 'bullet' | 'number' | 'quote' | 'code' | 'divider' | 'page'
+  | 'text' | 'h1' | 'h2' | 'h3' | 'todo' | 'bullet' | 'number' | 'toggle' | 'quote' | 'callout' | 'code'
+  | 'divider' | 'page' | 'image' | 'bookmark'
 
 export interface Block {
   id: string
   type: BlockType
+  /** Inline HTML limited to bold, italic, underline, strike, code, links and colours. */
   text: string
   checked?: boolean
+  /** A toggle whose children (the more indented blocks after it) are hidden. */
+  collapsed?: boolean
+  /** Colour names from the palette in styles.css. */
+  color?: string
+  bg?: string
+  /** Image data or address; a bookmark's address. */
+  src?: string
   indent?: number
   /** For a `page` block: the id of the child page. */
   ref?: string
@@ -28,6 +37,12 @@ export interface Page {
   updatedAt: number
   deleted?: boolean
   shareId?: string
+  cover?: string
+  favorite?: boolean
+  locked?: boolean
+  wide?: boolean
+  /** 2: block text is HTML. Older pages hold plain text and are converted when read. */
+  v?: number
   /** The untouched welcome page made on a new device; never uploaded while a workspace already has pages. */
   seed?: boolean
 }
@@ -57,6 +72,11 @@ export interface State {
 }
 
 const KEY = 'workspace-v1'
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export function normalizePage(p: Page): Page {
+  if (p.v === 2) return p
+  return { ...p, removed: p.removed ?? {}, v: 2, blocks: p.blocks.map((b) => ({ ...b, text: esc(b.text) })) }
+}
 export const uid = () => crypto.randomUUID().replace(/-/g, '')
 export const newBlock = (type: BlockType = 'text', text = ''): Block => ({ id: uid(), type, text, updatedAt: Date.now() })
 
@@ -85,6 +105,7 @@ export const onEdit = (l: () => void) => { editListeners.add(l) }
 export async function load() {
   const saved = (await get(KEY)) as Partial<State> | undefined
   state = { ...state, ...saved, loaded: true }
+  state.pages = Object.fromEntries(Object.entries(state.pages).map(([k, p]) => [k, normalizePage(p)]))
   if (Object.keys(state.pages).length === 0) {
     const p = makePage(null, '시작하기')
     p.blocks = [
@@ -99,7 +120,7 @@ export async function load() {
 }
 
 function makePage(parentId: string | null, title = ''): Page {
-  return { id: uid(), title, icon: '', parentId, order: Date.now(), blocks: [newBlock()], removed: {}, updatedAt: Date.now() }
+  return { id: uid(), title, icon: '', parentId, order: Date.now(), v: 2, blocks: [newBlock()], removed: {}, updatedAt: Date.now() }
 }
 
 function touch(id: string, pages: Record<string, Page>) {
@@ -129,6 +150,22 @@ export function deletePage(id: string) {
   for (const pid of ids) pages[pid] = { ...pages[pid], seed: undefined, deleted: true, updatedAt: Date.now() }
   setState({ pages, dirty: [...new Set([...state.dirty, ...ids])] })
   editListeners.forEach((l) => l())
+}
+
+export function restorePage(id: string) {
+  updatePage(id, (p) => ({ ...p, deleted: false, parentId: p.parentId && !getState().pages[p.parentId]?.deleted ? p.parentId : null }))
+}
+
+export function duplicatePage(id: string): string | undefined {
+  const src = state.pages[id]
+  if (!src) return
+  const now = Date.now()
+  const copy: Page = {
+    ...src, id: uid(), title: `${src.title || '제목 없음'} 복사본`, order: now, updatedAt: now, shareId: undefined, seed: undefined, removed: {},
+    blocks: src.blocks.filter((b) => b.type !== 'page').map((b) => ({ ...b, id: uid(), updatedAt: now })),
+  }
+  touch(copy.id, { ...state.pages, [copy.id]: copy })
+  return copy.id
 }
 
 export const childrenOf = (pages: Record<string, Page>, parentId: string | null) =>

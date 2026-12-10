@@ -1,4 +1,4 @@
-import { Config, Page, getState, mergePages, onEdit, setState, uid } from './store'
+import { Config, Page, getState, mergePages, normalizePage, onEdit, setState, uid } from './store'
 
 const API = 'https://api.github.com'
 
@@ -117,7 +117,7 @@ export async function syncNow() {
         headers: { Accept: 'application/vnd.github.raw+json' },
       })
       if (!r.ok) await fail(r, '내려받기')
-      const theirs = { removed: {}, ...(await r.json()) } as Page
+      const theirs = normalizePage({ removed: {}, ...(await r.json()) } as Page)
       const s = getState()
       const mine = s.pages[id]
       const isDirty = s.dirty.includes(id)
@@ -179,7 +179,7 @@ export async function publish(page: Page): Promise<{ url: string; shareId: strin
   const path = `shared/${shareId}.json`
   const cur = await gh(cfg.token, `/repos/${cfg.login}/${cfg.publicRepo}/contents/${path}`)
   const sha = cur.ok ? ((await cur.json()).sha as string) : undefined
-  const copy = { title: page.title, icon: page.icon, blocks: page.blocks, updatedAt: page.updatedAt }
+  const copy = { title: page.title, icon: page.icon, cover: page.cover, v: page.v, blocks: page.blocks, updatedAt: page.updatedAt }
   const ok = await putFile(cfg, cfg.login, cfg.publicRepo, undefined, path, JSON.stringify(copy), sha)
   if (!ok) throw new Error('공개 사본을 올리지 못했어요. 다시 시도해 주세요')
   return { url: shareUrl(cfg, shareId), shareId }
@@ -200,5 +200,5 @@ export async function unpublish(shareId: string) {
 export async function fetchShared(owner: string, repo: string, shareId: string) {
   const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/shared/${shareId}.json`)
   if (!r.ok) throw new Error('공유된 페이지를 찾을 수 없어요')
-  return (await r.json()) as Pick<Page, 'title' | 'icon' | 'blocks' | 'updatedAt'>
+  return normalizePage({ removed: {}, ...(await r.json()) } as Page)
 }

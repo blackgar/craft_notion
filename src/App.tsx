@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { BlockView, Editor, numbering } from './Editor'
+import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, invite, publish, shareUrl, syncNow, unpublish } from './github'
-import { Page, childrenOf, createPage, deletePage, updatePage, useStore } from './store'
+import { Page, childrenOf, createPage, deletePage, duplicatePage, restorePage, updatePage, useStore } from './store'
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -23,7 +23,8 @@ export function App() {
 function Workspace({ pageId }: { pageId?: string }) {
   const loaded = useStore((s) => s.loaded)
   const pages = useStore((s) => s.pages)
-  const [panel, setPanel] = useState<'settings' | 'share' | null>(null)
+  const [panel, setPanel] = useState<'settings' | 'share' | 'search' | 'trash' | null>(null)
+  const [more, setMore] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
   const page = pageId && pages[pageId] && !pages[pageId].deleted ? pages[pageId] : undefined
 
@@ -32,7 +33,16 @@ function Workspace({ pageId }: { pageId?: string }) {
     const first = childrenOf(pages, null)[0]
     location.hash = `#/p/${first ? first.id : createPage(null)}`
   }, [loaded, page, pages])
-  useEffect(() => setNavOpen(false), [pageId])
+  useEffect(() => { setNavOpen(false); setMore(false) }, [pageId])
+  // ⌘K / Ctrl+K opens search (the editor takes it first when text is selected, to make a link).
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPanel('search') }
+      if (e.key === 'Escape') { setPanel(null); setMore(false) }
+    }
+    window.addEventListener('keydown', f)
+    return () => window.removeEventListener('keydown', f)
+  }, [])
 
   if (!loaded) return null
   const trail: Page[] = []
@@ -45,7 +55,22 @@ function Workspace({ pageId }: { pageId?: string }) {
           <strong>내 워크스페이스</strong>
           <button title="새 페이지" onClick={() => (location.hash = `#/p/${createPage(null)}`)}>＋</button>
         </div>
-        <nav><Tree parentId={null} pages={pages} current={pageId} depth={0} /></nav>
+        <button className="side-btn" onClick={() => setPanel('search')}>🔍 검색 <small>⌘K</small></button>
+        <nav>
+          {Object.values(pages).some((p) => p.favorite && !p.deleted) && (
+            <>
+              <div className="side-label">즐겨찾기</div>
+              {Object.values(pages).filter((p) => p.favorite && !p.deleted).map((p) => (
+                <div key={p.id} className={`row${p.id === pageId ? ' on' : ''}`} style={{ paddingLeft: 12 }}>
+                  <a href={`#/p/${p.id}`}>{p.icon || '📄'} {p.title || '새 페이지'}</a>
+                </div>
+              ))}
+            </>
+          )}
+          <div className="side-label">개인 페이지</div>
+          <Tree parentId={null} pages={pages} current={pageId} depth={0} />
+        </nav>
+        <button className="side-btn" onClick={() => setPanel('trash')}>🗑 휴지통</button>
         <div className="side-foot">
           <span />
           <button onClick={() => setPanel('settings')}>⚙ 설정</button>
@@ -57,15 +82,32 @@ function Workspace({ pageId }: { pageId?: string }) {
           <button className="nav-toggle" aria-label="메뉴" onClick={() => setNavOpen(true)}>☰</button>
           <div className="crumbs">
             {trail.map((p, i) => (
-              <span key={p.id}>{i > 0 && ' / '}<a href={`#/p/${p.id}`}>{p.title || '제목 없음'}</a></span>
+              <span key={p.id}>{i > 0 && ' / '}<a href={`#/p/${p.id}`}>{p.icon} {p.title || '새 페이지'}</a></span>
             ))}
           </div>
           <SyncBadge />
           {page && <button className="primary" onClick={() => setPanel('share')}>공유</button>}
+          {page && <button title="즐겨찾기" aria-label="즐겨찾기" onClick={() => updatePage(page.id, (p) => ({ ...p, favorite: !p.favorite }))}>{page.favorite ? '★' : '☆'}</button>}
+          {page && (
+            <div className="more">
+              <button aria-label="페이지 메뉴" onClick={() => setMore(!more)}>⋯</button>
+              {more && (
+                <div className="menu right" onClick={() => setMore(false)}>
+                  <button onClick={() => navigator.clipboard.writeText(location.href)}><span>🔗 링크 복사</span></button>
+                  <button onClick={() => { const id = duplicatePage(page.id); if (id) location.hash = `#/p/${id}` }}><span>⧉ 복제</span></button>
+                  <button onClick={() => updatePage(page.id, (p) => ({ ...p, wide: !p.wide }))}><span>↔ 전체 너비</span><small>{page.wide ? '켜짐' : '꺼짐'}</small></button>
+                  <button onClick={() => updatePage(page.id, (p) => ({ ...p, locked: !p.locked }))}><span>🔒 페이지 잠금</span><small>{page.locked ? '켜짐' : '꺼짐'}</small></button>
+                  <button className="danger" onClick={() => deletePage(page.id)}><span>🗑 휴지통으로 이동</span></button>
+                </div>
+              )}
+            </div>
+          )}
         </header>
         {page && <Editor key={page.id} page={page} />}
       </main>
       {panel === 'settings' && <Settings onClose={() => setPanel(null)} />}
+      {panel === 'search' && <Search pages={pages} onClose={() => setPanel(null)} />}
+      {panel === 'trash' && <Trash pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'share' && page && <Share page={page} onClose={() => setPanel(null)} />}
     </div>
   )
@@ -84,7 +126,7 @@ function Tree(props: { parentId: string | null; pages: Record<string, Page>; cur
               <button className="twisty" onClick={() => setClosed({ ...closed, [p.id]: !closed[p.id] })}>
                 {kids ? (closed[p.id] ? '▸' : '▾') : '·'}
               </button>
-              <a href={`#/p/${p.id}`}>{p.title || '제목 없음'}</a>
+              <a href={`#/p/${p.id}`}>{p.icon || '📄'} {p.title || '새 페이지'}</a>
               <button
                 className="hover"
                 title="하위 페이지 추가"
@@ -101,6 +143,50 @@ function Tree(props: { parentId: string | null; pages: Record<string, Page>; cur
         )
       })}
     </>
+  )
+}
+
+function Search({ pages, onClose }: { pages: Record<string, Page>; onClose: () => void }) {
+  const [q, setQ] = useState('')
+  const needle = q.trim().toLowerCase()
+  const strip = (h: string) => h.replace(/<[^>]+>/g, '')
+  const hits = Object.values(pages)
+    .filter((p) => !p.deleted)
+    .map((p) => ({ p, line: needle ? p.blocks.map((b) => strip(b.text)).find((t) => t.toLowerCase().includes(needle)) : undefined }))
+    .filter(({ p, line }) => !needle || p.title.toLowerCase().includes(needle) || line)
+    .sort((a, b) => b.p.updatedAt - a.p.updatedAt)
+    .slice(0, 30)
+  return (
+    <Modal title="검색" onClose={onClose}>
+      <input className="search-input" autoFocus placeholder="페이지 제목이나 내용 검색" value={q} onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) { location.hash = `#/p/${hits[0].p.id}`; onClose() } }} />
+      <div className="results">
+        {hits.map(({ p, line }) => (
+          <a key={p.id} href={`#/p/${p.id}`} onClick={onClose}>
+            <b>{p.icon || '📄'} {p.title || '새 페이지'}</b>
+            {line && <small>{line.slice(0, 80)}</small>}
+          </a>
+        ))}
+        {hits.length === 0 && <p className="muted">결과가 없어요.</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function Trash({ pages, onClose }: { pages: Record<string, Page>; onClose: () => void }) {
+  const gone = Object.values(pages).filter((p) => p.deleted).sort((a, b) => b.updatedAt - a.updatedAt)
+  return (
+    <Modal title="휴지통" onClose={onClose}>
+      <div className="results">
+        {gone.map((p) => (
+          <div key={p.id} className="line">
+            <span style={{ flex: 1 }}>{p.icon || '📄'} {p.title || '새 페이지'}</span>
+            <button onClick={() => { restorePage(p.id); location.hash = `#/p/${p.id}`; onClose() }}>복원</button>
+          </div>
+        ))}
+        {gone.length === 0 && <p className="muted">휴지통이 비어 있어요.</p>}
+      </div>
+    </Modal>
   )
 }
 
@@ -213,14 +299,16 @@ function SharedPage(props: { owner: string; repo: string; shareId: string }) {
   useEffect(() => {
     fetchShared(props.owner, props.repo, props.shareId).then(setPage, (e) => setError(e.message))
   }, [props.owner, props.repo, props.shareId])
-  if (error) return <div className="shared"><p>{error}</p></div>
-  if (!page) return <div className="shared"><p className="muted">불러오는 중…</p></div>
-  const numbers = numbering(page.blocks)
+  if (error) return <div className="shared"><div className="doc"><p>{error}</p></div></div>
+  if (!page) return <div className="shared"><div className="doc"><p className="muted">불러오는 중…</p></div></div>
   return (
     <div className="shared editor">
+      {page.cover && <div className={`cover ${page.cover}`} />}
+      <div className="doc">
       <p className="muted">읽기 전용 공유 페이지</p>
-      <h1 className="title">{page.title || '제목 없음'}</h1>
-      {page.blocks.map((b, i) => <BlockView key={b.id} b={b} number={numbers[i]} />)}
+      <h1 className="title">{page.icon} {page.title || '새 페이지'}</h1>
+      <ReadOnlyBlocks blocks={page.blocks} />
+      </div>
     </div>
   )
 }
