@@ -3,7 +3,26 @@ import { Config, Page, appBase, getState, mergePages, normalizePage, notifyEdit,
 
 const API = 'https://api.github.com'
 
+/** Set when GitHub asks us to slow down; nothing is sent before this time. */
+let pauseUntil = 0
+/** Times of recent uploads, to stay well under GitHub's limit on writes (about 500 an hour). */
+let pushes: number[] = []
+/** Versions of a page that this device has already replaced. GitHub can show one again for a moment right after an upload; it must not be taken back. */
+const replaced: Record<string, Set<string>> = {}
+/** True while an upload is waiting for typing to pause; the regular checks then only receive. */
+let typing = false
+
 async function gh(token: string, path: string, init: RequestInit = {}) {
+  const r = await send(token, path, init)
+  if (r.status === 429 || (r.status === 403 && (r.headers.get('retry-after') || r.headers.get('x-ratelimit-remaining') === '0'))) {
+    const reset = Number(r.headers.get('x-ratelimit-reset')) * 1000
+    const wait = Number(r.headers.get('retry-after')) * 1000 || (r.headers.get('x-ratelimit-remaining') === '0' && reset > Date.now() ? reset - Date.now() : 60000)
+    pauseUntil = Date.now() + Math.min(wait, 15 * 60000)
+  }
+  return r
+}
+
+function send(token: string, path: string, init: RequestInit = {}) {
   return fetch(API + path, {
     cache: 'no-store', // the browser would otherwise reuse GitHub's answers for a minute
     ...init,
@@ -156,14 +175,22 @@ let treeEtag = ''
 let lastRemote: Record<string, string> = {}
 let again = false
 
-export async function syncNow() {
+/** `true` skips looking at GitHub first: used right after an edit, so the upload starts at once. `'poll'` is the regular check. */
+export async function syncNow(pushOnly: unknown = false) {
   const cfg = getState().cfg
   if (!cfg) return
   if (running) { again = true; return }
+  if (Date.now() < pauseUntil) {
+    const at = new Date(pauseUntil).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+    if (getState().sync.status !== 'error') setState({ sync: { status: 'error', message: `GitHub 요청 한도에 걸렸어요. ${at}쯤 다시 시도해요. 내용은 이 기기에 저장돼 있어요.`, at: Date.now() } })
+    return
+  }
   running = true
-  setState({ sync: { status: 'syncing', message: '동기화 중', at: Date.now() } })
+  // The badge only changes when something is really sent or received, not on every quiet check.
+  const busy = () => { if (getState().sync.status !== 'syncing') setState({ sync: { status: 'syncing', message: '동기화 중', at: Date.now() } }) }
   try {
     const base = `/repos/${cfg.owner}/${cfg.repo}`
+    if (pushOnly !== true || Object.values(getState().pages).some((p) => p.seed)) {
     // A 304 answer (nothing changed) doesn't count against GitHub's hourly request limit.
     const t = await gh(cfg.token, `${base}/git/trees/${cfg.branch}?recursive=1`, treeEtag ? { headers: { 'If-None-Match': treeEtag } } : {})
     let remote: Record<string, string> = {}
@@ -187,9 +214,10 @@ export async function syncNow() {
       setState({ pages, dirty: hasRemote ? s.dirty : [...new Set([...s.dirty, ...seeds.map((p) => p.id)])] })
     }
 
-    // Download what changed on GitHub.
-    for (const [id, sha] of Object.entries(remote)) {
-      if (getState().shas[id] === sha) continue
+    // Download what changed on GitHub, all at once.
+    const changed = Object.entries(remote).filter(([id, sha]) => getState().shas[id] !== sha && !replaced[id]?.has(sha))
+    if (changed.length) busy()
+    for (let i = 0; i < changed.length; i += 6) await Promise.all(changed.slice(i, i + 6).map(async ([id, sha]) => {
       const r = await gh(cfg.token, `${base}/contents/pages/${id}.json?ref=${cfg.branch}`, {
         headers: { Accept: 'application/vnd.github.raw+json' },
       })
@@ -200,9 +228,13 @@ export async function syncNow() {
       const isDirty = s.dirty.includes(id)
       const page = mine && isDirty ? mergePages(mine, theirs) : theirs
       setState({ pages: { ...s.pages, [id]: page }, shas: { ...s.shas, [id]: sha } })
+    }))
     }
 
     // Attachments go first, so a page never points at a file that isn't there yet.
+    const hold = pushOnly === 'poll' && typing
+    if (!hold) {
+    if (getState().pendingFiles.length || getState().dirty.length) busy()
     for (const path of [...getState().pendingFiles]) {
       const blob = (await get(`file:${path}`)) as Blob | undefined
       if (blob) {
@@ -220,29 +252,48 @@ export async function syncNow() {
       const page = getState().pages[id]
       if (!page) continue
       const before = page.updatedAt
+      const old = getState().shas[id]
       const sha = await putFile(cfg, cfg.owner, cfg.repo, cfg.branch, `pages/${id}.json`, JSON.stringify(page, null, 1), getState().shas[id])
+      pushes.push(Date.now())
       if (!sha) { again = true; continue }
+      if (old && old !== sha) (replaced[id] ??= new Set()).add(old)
       const s = getState()
       const still = s.pages[id]?.updatedAt !== before // edited again while uploading
       setState({ shas: { ...s.shas, [id]: sha }, dirty: still ? s.dirty : s.dirty.filter((d) => d !== id) })
     }
-    setState({ sync: { status: 'idle', message: '동기화됨', at: Date.now() } })
+    }
+    if (getState().sync.status !== 'idle') setState({ sync: { status: 'idle', message: '동기화됨', at: Date.now() } })
   } catch (e) {
     setState({ sync: { status: 'error', message: e instanceof Error ? e.message : String(e), at: Date.now() } })
   } finally {
     running = false
-    if (again) { again = false; setTimeout(syncNow, 1000) }
+    if (again) { again = false; setTimeout(syncNow, 150) }
   }
 }
 
-/** Starts background sync: after edits, every 30 s, and when the window comes back. */
+/** Starts background sync.
+ *  Sending: about 0.8 s after typing stops, and at least every 4 s while typing goes on.
+ *  Receiving: a check every 2 s while the window is visible. A check that finds nothing new (304) is free;
+ *  GitHub does not count it against the hourly limit. */
 export function startSync() {
   let timer: number | undefined
-  onEdit(() => { clearTimeout(timer); timer = window.setTimeout(syncNow, 3000) })
-  setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 5000)
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow() })
-  window.addEventListener('focus', syncNow)
-  window.addEventListener('online', syncNow)
+  let first = 0
+  onEdit(() => {
+    const now = Date.now()
+    first ||= now
+    typing = true
+    pushes = pushes.filter((t) => now - t < 3600000)
+    // Many uploads this hour: slow down so the limit on writes is never reached.
+    const [pause, most] = pushes.length > 350 ? [8000, 15000] : pushes.length > 200 ? [2500, 8000] : [800, 4000]
+    clearTimeout(timer)
+    timer = window.setTimeout(() => { first = 0; typing = false; syncNow(true) }, Math.max(0, Math.min(pause, first + most - now)))
+  })
+  setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine) syncNow('poll') }, 2000)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow('poll') })
+  window.addEventListener('focus', () => syncNow('poll'))
+  window.addEventListener('online', () => syncNow())
+  // Leaving the page with something unsent: try once more straight away.
+  window.addEventListener('pagehide', () => { if (getState().dirty.length) syncNow(true) })
   syncNow()
 }
 
