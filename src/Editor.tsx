@@ -1,11 +1,14 @@
 import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Block, BlockType, Page, createPage, esc, newBlock, uid, updatePage, useStore } from './store'
+import { Comments, DatabaseView, Media, PageLink, Table, Toc } from './Blocks'
+import { plain, sanitize } from './inline'
+import { Block, BlockType, Page, createPage, esc, newBlock, newDatabase, uid, updatePage, useStore } from './store'
 
-export const TYPES: { type: BlockType; label: string; hint: string; icon: string }[] = [
+export const TYPES: { type: BlockType; label: string; hint: string; icon: string; variant?: string }[] = [
   { type: 'text', label: '텍스트', hint: '', icon: 'T' },
   { type: 'h1', label: '제목 1', hint: '#', icon: 'H1' },
   { type: 'h2', label: '제목 2', hint: '##', icon: 'H2' },
   { type: 'h3', label: '제목 3', hint: '###', icon: 'H3' },
+  { type: 'h4', label: '제목 4', hint: '####', icon: 'H4' },
   { type: 'bullet', label: '글머리 기호 목록', hint: '-', icon: '•' },
   { type: 'number', label: '번호 매기기 목록', hint: '1.', icon: '1.' },
   { type: 'todo', label: '할 일 목록', hint: '[]', icon: '☑' },
@@ -13,65 +16,39 @@ export const TYPES: { type: BlockType; label: string; hint: string; icon: string
   { type: 'page', label: '페이지', hint: '', icon: '📄' },
   { type: 'callout', label: '콜아웃', hint: '', icon: '💡' },
   { type: 'quote', label: '인용', hint: '"', icon: '❝' },
+  { type: 'table', label: '표', hint: '', icon: '▦' },
   { type: 'divider', label: '구분선', hint: '---', icon: '—' },
+  { type: 'link', label: '페이지 링크', hint: '', icon: '↗' },
   { type: 'image', label: '이미지', hint: '', icon: '🖼' },
   { type: 'code', label: '코드', hint: '```', icon: '</>' },
+  { type: 'video', label: '동영상', hint: '', icon: '▶' },
+  { type: 'audio', label: '오디오', hint: '', icon: '♪' },
+  { type: 'file', label: '파일', hint: '', icon: '📎' },
   { type: 'bookmark', label: '웹 북마크', hint: '', icon: '🔗' },
+  { type: 'embed', label: '임베드', hint: '', icon: '⧉' },
+  { type: 'toc', label: '목차', hint: '', icon: '☰' },
+  { type: 'database', label: '표 보기 (데이터베이스)', hint: '', icon: '▤', variant: 'table' },
+  { type: 'database', label: '보드 보기 (데이터베이스)', hint: '', icon: '▥', variant: 'board' },
 ]
-const TURN_INTO: BlockType[] = ['text', 'h1', 'h2', 'h3', 'bullet', 'number', 'todo', 'toggle', 'callout', 'quote', 'code']
+const TURN_INTO: BlockType[] = ['text', 'h1', 'h2', 'h3', 'h4', 'bullet', 'number', 'todo', 'toggle', 'callout', 'quote', 'code']
 const SHORTCUTS: [string, BlockType][] = [
-  ['# ', 'h1'], ['## ', 'h2'], ['### ', 'h3'], ['- ', 'bullet'], ['* ', 'bullet'], ['1. ', 'number'],
+  ['# ', 'h1'], ['## ', 'h2'], ['### ', 'h3'], ['#### ', 'h4'], ['- ', 'bullet'], ['* ', 'bullet'], ['1. ', 'number'],
   ['[] ', 'todo'], ['> ', 'toggle'], ['" ', 'quote'], ['```', 'code'], ['---', 'divider'],
 ]
 const KEEPS_TYPE: BlockType[] = ['todo', 'bullet', 'number']
 /** Blocks with no editable text. */
-const VOID: BlockType[] = ['divider', 'page', 'image', 'bookmark']
+const MEDIA: BlockType[] = ['image', 'bookmark', 'video', 'audio', 'file', 'embed']
+const VOID: BlockType[] = ['divider', 'page', 'link', 'table', 'database', 'toc', ...MEDIA]
+/** Clipboard format that keeps block types when copying inside the app. */
+const CLIP = 'application/x-blocknotes'
+const noop = () => {}
 const PLACEHOLDER: Partial<Record<BlockType, string>> = {
-  text: "'/'를 눌러 블록을 삽입하세요", h1: '제목 1', h2: '제목 2', h3: '제목 3', todo: '할 일', toggle: '토글', quote: '인용', callout: '내용을 입력하세요', code: '코드',
+  text: "'/'를 눌러 블록을 삽입하세요", h1: '제목 1', h2: '제목 2', h3: '제목 3', h4: '제목 4', todo: '할 일', toggle: '토글', quote: '인용', callout: '내용을 입력하세요', code: '코드',
 }
 export const COLORS = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']
 const COLOR_LABEL: Record<string, string> = { default: '기본', gray: '회색', brown: '갈색', orange: '주황', yellow: '노랑', green: '초록', blue: '파랑', purple: '보라', pink: '분홍', red: '빨강' }
 const EMOJI = '📄 📝 📌 📚 📅 ✅ 💡 🔥 ⭐ ❤️ 🚀 🎯 🏠 💼 🧠 🎨 🎵 🍀 ☕ 🛒 ✈️ 🏃 💰 🔧 🔒 📷 🎁 🌙 ☀️ 🌈 🐱 🐶'.split(' ')
 export const COVERS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']
-
-const INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'CODE', 'A', 'SPAN', 'BR'])
-/** Keeps only the inline formatting the editor produces; everything else becomes plain text. */
-export function sanitize(html: string): string {
-  const t = document.createElement('template')
-  t.innerHTML = html
-  const walk = (parent: ParentNode) => {
-    for (const n of [...parent.childNodes]) {
-      if (n.nodeType === Node.TEXT_NODE) continue
-      if (n.nodeType !== Node.ELEMENT_NODE) { n.remove(); continue }
-      const el = n as HTMLElement
-      walk(el)
-      if (el.tagName === 'FONT' && el.getAttribute('color')) {
-        const span = document.createElement('span')
-        span.style.color = el.getAttribute('color')!
-        span.append(...el.childNodes)
-        el.replaceWith(span)
-        continue
-      }
-      if (!INLINE.has(el.tagName)) { el.replaceWith(...el.childNodes); continue }
-      const href = el.getAttribute('href')
-      const color = el.style.color
-      const bg = el.style.backgroundColor
-      for (const a of [...el.attributes]) el.removeAttribute(a.name)
-      if (el.tagName === 'A') {
-        if (href && /^(https?:|mailto:)/i.test(href)) { el.setAttribute('href', href); el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer') }
-        else el.replaceWith(...el.childNodes)
-      } else if (el.tagName === 'SPAN') {
-        if (color) el.style.color = color
-        if (bg) el.style.backgroundColor = bg
-        if (!color && !bg) el.replaceWith(...el.childNodes)
-      }
-    }
-  }
-  walk(t.content)
-  if (!t.content.textContent) return '' // only empty wrappers or the <br> a browser leaves in an empty line
-  return t.innerHTML.replace(/<br>$/, '')
-}
-const plain = (html: string) => { const d = document.createElement('div'); d.innerHTML = html; return d.textContent ?? '' }
 
 function caretOffset(el: HTMLElement) {
   const s = getSelection()
@@ -153,11 +130,14 @@ export function ReadOnlyBlocks({ blocks }: { blocks: Block[] }) {
       {shown.map((b, i) => {
         if (hidden.has(i)) return null
         if (b.type === 'divider') return <hr key={b.id} className="divider" />
-        if (b.type === 'image') return b.src ? <img key={b.id} className="image" src={b.src} alt="" /> : null
-        if (b.type === 'bookmark') return b.src ? <a key={b.id} className="bookmark" href={b.src} target="_blank" rel="noopener noreferrer">🔗 {b.src}</a> : null
         if (b.type === 'page') return <div key={b.id} className="block page">📄 하위 페이지</div>
+        if (b.type === 'link') return <PageLink key={b.id} b={b} patch={noop} pages={{}} readOnly />
+        if (b.type === 'toc') return <Toc key={b.id} blocks={blocks} />
+        if (b.type === 'table') return <Table key={b.id} b={b} patch={noop} readOnly />
+        if (b.type === 'database') return <FrozenDb key={b.id} b={b} />
+        if (MEDIA.includes(b.type)) return <Media key={b.id} b={b} patch={noop} readOnly />
         return (
-          <div key={b.id} className={blockClass(b)} style={{ marginLeft: (b.indent ?? 0) * 24 }}>
+          <div key={b.id} data-block={b.id} className={blockClass(b)} style={{ marginLeft: (b.indent ?? 0) * 24 }}>
             <Prefix b={b} number={numbers[i]} onToggle={() => setFlipped({ ...flipped, [b.id]: !flipped[b.id] })} />
             <div className={`content${b.checked ? ' done' : ''}`} dangerouslySetInnerHTML={{ __html: sanitize(b.text) }} />
           </div>
@@ -165,6 +145,12 @@ export function ReadOnlyBlocks({ blocks }: { blocks: Block[] }) {
       })}
     </>
   )
+}
+
+/** A read-only database that still lets the reader switch view, sort and search. */
+function FrozenDb({ b }: { b: Block }) {
+  const [local, setLocal] = useState(b)
+  return <DatabaseView b={local} patch={(part) => setLocal({ ...local, ...part })} readOnly />
 }
 
 type Menu =
@@ -181,7 +167,15 @@ export function Editor({ page }: { page: Page }) {
   const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null)
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
   const [picker, setPicker] = useState<'icon' | 'cover' | null>(null)
+  /** Whole blocks picked with ⌘A, Shift+click, the handle or a drag in the margin. */
+  const [sel, setSel] = useState<string[]>([])
+  const [commenting, setCommenting] = useState<string | null>(null)
+  const [link, setLink] = useState<{ range: Range; url: string } | null>(null)
+  const dragged = useRef(false)
   const pages = useStore((s) => s.pages)
+  const author = useStore((s) => s.cfg?.login) ?? '나'
+  const live = useRef({ sel, blocks: page.blocks, locked: !!page.locked, link: false })
+  live.current = { sel, blocks: page.blocks, locked: !!page.locked, link: !!link }
   const blocks = page.blocks
   const numbers = numbering(blocks)
   const hidden = hiddenSet(blocks)
@@ -198,6 +192,7 @@ export function Editor({ page }: { page: Page }) {
   // The formatting bar follows the text selection.
   useEffect(() => {
     const f = () => {
+      if (live.current.link) return // the link box has the focus; keep the bar where it is
       const s = getSelection()
       const inText = s?.anchorNode && root.current?.contains(s.anchorNode) && (s.anchorNode instanceof Element ? s.anchorNode : s.anchorNode.parentElement)?.closest('.content')
       if (!s || s.isCollapsed || !s.rangeCount || !inText) return setBar(null)
@@ -234,6 +229,104 @@ export function Editor({ page }: { page: Page }) {
     const copies = bs.slice(i, end).filter((x) => x.type !== 'page').map((x) => ({ ...x, id: uid(), updatedAt: Date.now() }))
     return [...bs.slice(0, end), ...copies, ...bs.slice(end)]
   })
+  const clone = (x: Block): Block => ({ ...x, id: uid(), updatedAt: Date.now(), comments: undefined })
+  const removeMany = (ids: string[]) => change((bs, removed) => {
+    ids.forEach((id) => (removed[id] = Date.now()))
+    const rest = bs.filter((x) => !ids.includes(x.id))
+    return rest.length ? rest : [newBlock()]
+  })
+  const duplicateMany = (ids: string[]) => change((bs) => {
+    const last = Math.max(...ids.map((id) => bs.findIndex((x) => x.id === id)))
+    const copies = bs.filter((x) => ids.includes(x.id) && x.type !== 'page').map(clone)
+    return [...bs.slice(0, last + 1), ...copies, ...bs.slice(last + 1)]
+  })
+  const patchMany = (ids: string[], part: Partial<Block>) =>
+    change((bs) => bs.map((x) => (ids.includes(x.id) && !VOID.includes(x.type) ? { ...x, ...part, updatedAt: Date.now() } : x)))
+  const selectAll = () => {
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    getSelection()?.removeAllRanges()
+    setSel(live.current.blocks.map((x) => x.id))
+  }
+
+  // Keys and clipboard while whole blocks are selected (no caret anywhere).
+  useEffect(() => {
+    const key = (e: WindowEventMap['keydown']) => {
+      const { sel, blocks, locked } = live.current
+      const t = e.target as HTMLElement
+      if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || document.querySelector('.overlay')) return
+      const mod = e.metaKey || e.ctrlKey
+      const k = e.key.toLowerCase()
+      if (mod && k === 'a') { e.preventDefault(); return selectAll() }
+      if (!sel.length) return
+      if (e.key === 'Escape') return setSel([])
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault()
+        const idx = sel.map((id) => blocks.findIndex((x) => x.id === id)).sort((a, z) => a - z)
+        const d = e.key === 'ArrowUp' ? -1 : 1
+        const next = blocks[(d < 0 ? idx[0] : idx[idx.length - 1]) + d]
+        if (next) setSel(e.shiftKey ? [...sel, next.id] : [next.id])
+        return
+      }
+      if (locked) return
+      if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); removeMany(sel); setSel([]) }
+      else if (mod && k === 'd') { e.preventDefault(); duplicateMany(sel) }
+      else if (e.key === 'Enter') { e.preventDefault(); const el = els.current.get(sel[0]); setSel([]); el?.focus() }
+    }
+    const copy = (e: ClipboardEvent) => {
+      const { sel, blocks, locked } = live.current
+      if (!sel.length) return
+      const picked = blocks.filter((x) => sel.includes(x.id))
+      e.clipboardData?.setData('text/plain', picked.map((x) => plain(x.text)).join('\n'))
+      e.clipboardData?.setData(CLIP, JSON.stringify(picked))
+      e.preventDefault()
+      if (e.type === 'cut' && !locked) { removeMany(sel); setSel([]) }
+    }
+    window.addEventListener('keydown', key)
+    document.addEventListener('copy', copy)
+    document.addEventListener('cut', copy)
+    return () => { window.removeEventListener('keydown', key); document.removeEventListener('copy', copy); document.removeEventListener('cut', copy) }
+  }, [])
+
+  const onRootDown = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement
+    if (t.closest('.gutter, .menu, .format-bar, .comments')) return
+    const row = t.closest('.row-wrap') as HTMLElement | null
+    if (e.shiftKey && row) {
+      const anchor = sel[0] ?? (document.activeElement as HTMLElement | null)?.dataset?.id
+      const to = row.dataset.block
+      if (anchor && to && anchor !== to) {
+        e.preventDefault()
+        const a = blocks.findIndex((x) => x.id === anchor)
+        const z = blocks.findIndex((x) => x.id === to)
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        getSelection()?.removeAllRanges()
+        setSel(blocks.slice(Math.min(a, z), Math.max(a, z) + 1).map((x) => x.id))
+      }
+      return
+    }
+    if (sel.length) setSel([])
+    if (row || t.closest('.page-head, .title, input, button, a')) return
+    // Dragging in the empty margin selects the blocks it passes.
+    const y0 = e.clientY
+    dragged.current = false
+    const moved = (m: MouseEvent) => {
+      if (!dragged.current && Math.abs(m.clientY - y0) < 6) return
+      dragged.current = true
+      const top = Math.min(y0, m.clientY)
+      const bottom = Math.max(y0, m.clientY)
+      const ids: string[] = []
+      root.current?.querySelectorAll<HTMLElement>('.row-wrap').forEach((el) => {
+        const r = el.getBoundingClientRect()
+        if (r.bottom > top && r.top < bottom && el.dataset.block) ids.push(el.dataset.block)
+      })
+      getSelection()?.removeAllRanges()
+      setSel(ids)
+    }
+    const up = () => { window.removeEventListener('mousemove', moved); window.removeEventListener('mouseup', up) }
+    window.addEventListener('mousemove', moved)
+    window.addEventListener('mouseup', up)
+  }
+
   /** Moves a block and its children to just before or after another block. */
   const move = (id: string, targetId: string, after: boolean) => change((bs) => {
     const i = bs.findIndex((x) => x.id === id)
@@ -254,7 +347,7 @@ export function Editor({ page }: { page: Page }) {
     if (target) move(b.id, target.id, dir > 0)
   }
 
-  function applyType(b: Block, type: BlockType, rest = '') {
+  function applyType(b: Block, type: BlockType, rest = '', variant?: string) {
     setMenu(null)
     if (type === 'page') {
       const child = createPage(page.id)
@@ -266,7 +359,11 @@ export function Editor({ page }: { page: Page }) {
     if (VOID.includes(type)) {
       const next = newBlock()
       setDom(b.id, '')
-      change((bs) => bs.flatMap((x) => (x.id === b.id ? [{ ...x, type, text: '', src: undefined, updatedAt: Date.now() }, next] : [x])))
+      const extra: Partial<Block> =
+        type === 'table' ? { rows: [['', '', ''], ['', '', ''], ['', '', '']] }
+        : type === 'database' ? { db: newDatabase(variant === 'board' ? 'board' : 'table') }
+        : {}
+      change((bs) => bs.flatMap((x) => (x.id === b.id ? [{ ...x, type, text: '', src: undefined, ref: undefined, ...extra, updatedAt: Date.now() }, next] : [x])))
       if (type === 'divider') focusNext.current = { id: next.id, offset: 0 }
       return
     }
@@ -303,13 +400,31 @@ export function Editor({ page }: { page: Page }) {
         else { const c = document.createElement('code'); c.append(r.extractContents()); r.insertNode(c); s.selectAllChildren(c) }
       }
     } else if (cmd === 'link') {
-      const url = prompt('링크 주소를 입력하세요', 'https://')
-      if (url) document.execCommand('createLink', false, url)
+      const s = getSelection()
+      if (s && s.rangeCount && !s.isCollapsed) {
+        const r = s.getRangeAt(0).getBoundingClientRect()
+        setBar({ x: Math.max(8, Math.min(r.left, innerWidth - 340)), y: Math.max(8, r.top - 44) })
+        setLink({ range: s.getRangeAt(0).cloneRange(), url: 'https://' })
+      }
+      return
     } else document.execCommand(cmd, false, value)
     syncFromDom()
   }
+  const applyLink = () => {
+    if (!link) return
+    const n = link.range.commonAncestorContainer
+    const host = (n instanceof Element ? n : n.parentElement)?.closest('.content') as HTMLElement | null
+    host?.focus()
+    const s = getSelection()
+    s?.removeAllRanges()
+    s?.addRange(link.range)
+    const url = link.url.trim()
+    if (/^(https?:|mailto:)/i.test(url) && url.length > 8) document.execCommand('createLink', false, url)
+    setLink(null)
+    syncFromDom()
+  }
 
-  const slashItems = menu?.kind === 'slash' ? TYPES.filter((t) => (t.label + t.type + t.hint).toLowerCase().includes(menu.query)) : []
+  const slashItems = menu?.kind === 'slash' ? TYPES.filter((t) => (t.label + t.type + t.hint + (t.variant ?? '')).toLowerCase().includes(menu.query)) : []
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>, b: Block, i: number) {
     if (e.nativeEvent.isComposing) return // Korean IME: leave keys alone while a syllable is being composed
@@ -326,9 +441,21 @@ export function Editor({ page }: { page: Page }) {
         const d = e.key === 'ArrowDown' ? 1 : -1
         return setMenu({ ...menu, index: (menu.index + d + slashItems.length) % slashItems.length })
       }
-      if (e.key === 'Enter') { e.preventDefault(); return applyType(b, slashItems[menu.index].type) }
+      if (e.key === 'Enter') { e.preventDefault(); return applyType(b, slashItems[menu.index].type, '', slashItems[menu.index].variant) }
       if (e.key === 'Escape') return setMenu(null)
     }
+    if (mod && key === 'a') {
+      // First press selects this block's text; the next one selects every block.
+      e.preventDefault()
+      const s = getSelection()
+      if (!text || (s?.toString().length ?? 0) >= text.length) return selectAll()
+      const r = document.createRange()
+      r.selectNodeContents(el)
+      s?.removeAllRanges()
+      s?.addRange(r)
+      return
+    }
+    if (mod && e.shiftKey && key === 'm') { e.preventDefault(); return setCommenting(b.id) }
     if (mod && key === 'e') { e.preventDefault(); return format('code') }
     if (mod && e.shiftKey && key === 's') { e.preventDefault(); return format('strikeThrough') }
     if (mod && key === 'k' && !collapsed) { e.preventDefault(); e.stopPropagation(); return format('link') }
@@ -367,7 +494,7 @@ export function Editor({ page }: { page: Page }) {
       const prev = blocks[j]
       if (!prev) return
       e.preventDefault()
-      if (VOID.includes(prev.type)) return remove(prev)
+      if (VOID.includes(prev.type)) { el.blur(); return setSel([prev.id]) } // select it first; the next Backspace deletes it
       const offset = els.current.get(prev.id)?.textContent?.length ?? 0
       const html = prev.text + sanitize(el.innerHTML)
       setDom(prev.id, html)
@@ -391,6 +518,13 @@ export function Editor({ page }: { page: Page }) {
 
   function onPaste(e: React.ClipboardEvent<HTMLDivElement>, b: Block) {
     e.preventDefault()
+    const raw = e.clipboardData.getData(CLIP)
+    if (raw) {
+      try {
+        const items = (JSON.parse(raw) as Block[]).filter((x) => x.type !== 'page').map(clone)
+        if (items.length) return change((bs) => bs.flatMap((x) => (x.id === b.id ? [x, ...items] : [x])))
+      } catch { /* not ours; paste as text */ }
+    }
     const lines = e.clipboardData.getData('text/plain').replace(/\r/g, '').split('\n')
     document.execCommand('insertText', false, lines[0])
     if (lines.length > 1) {
@@ -411,7 +545,7 @@ export function Editor({ page }: { page: Page }) {
 
   const locked = !!page.locked
   return (
-    <div className={`editor${page.wide ? ' wide' : ''}`} ref={root}>
+    <div className={`editor${page.wide ? ' wide' : ''}`} ref={root} onMouseDown={onRootDown}>
       {page.cover && <div className={`cover ${page.cover}`} />}
       <div className="doc">
       <div className="page-head">
@@ -452,11 +586,13 @@ export function Editor({ page }: { page: Page }) {
       />
       {locked ? <ReadOnlyBlocks blocks={blocks} /> : blocks.map((b, i) => {
         if (hidden.has(i)) return null
+        const targets = sel.includes(b.id) ? sel : [b.id]
         const dropClass = drag?.over === b.id && drag.id !== b.id ? (drag.after ? ' drop-after' : ' drop-before') : ''
         return (
           <div
             key={b.id}
-            className={`row-wrap${dropClass}${drag?.id === b.id ? ' dragging' : ''}`}
+            data-block={b.id}
+            className={`row-wrap${dropClass}${drag?.id === b.id ? ' dragging' : ''}${sel.includes(b.id) ? ' selected' : ''}${b.comments?.length ? ' has-comments' : ''}`}
             style={{ marginLeft: (b.indent ?? 0) * 24 }}
             onDragOver={(e) => onDragOver(e, b)}
             onDrop={(e) => { e.preventDefault(); if (drag?.over && drag.id !== drag.over) move(drag.id, drag.over, !!drag.after); setDrag(null) }}
@@ -470,13 +606,14 @@ export function Editor({ page }: { page: Page }) {
                 draggable
                 onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.id); setDrag({ id: b.id }); setMenu(null) }}
                 onDragEnd={() => setDrag(null)}
-                onClick={() => setMenu(menu?.kind === 'block' && menu.id === b.id ? null : { kind: 'block', id: b.id })}
+                onClick={() => { if (!sel.includes(b.id)) setSel([b.id]); setMenu(menu?.kind === 'block' && menu.id === b.id ? null : { kind: 'block', id: b.id }) }}
               >⋮⋮</button>
             </div>
             <BlockBody
               b={b}
               number={numbers[i]}
-              child={b.ref ? pages[b.ref] : undefined}
+              pages={pages}
+              blocks={blocks}
               patch={(part) => patch(b.id, part)}
               editable={
                 <EditableText
@@ -493,12 +630,19 @@ export function Editor({ page }: { page: Page }) {
               <div className="menu">
                 <div className="menu-label">기본 블록</div>
                 {slashItems.map((t, k) => (
-                  <button key={t.type} className={k === menu.index ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); applyType(b, t.type) }}>
+                  <button key={t.label} className={k === menu.index ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); applyType(b, t.type, '', t.variant) }}>
                     <span><i className="ico">{t.icon}</i>{t.label}</span>
                     <small>{t.hint}</small>
                   </button>
                 ))}
               </div>
+            )}
+            {b.comments?.length ? <button className="cbadge" title="댓글 보기" onClick={() => setCommenting(b.id)}>💬 {b.comments.length}</button> : null}
+            {commenting === b.id && (
+              <>
+                <div className="click-away" onClick={() => setCommenting(null)} />
+                <Comments list={b.comments ?? []} author={author} onChange={(list) => patch(b.id, { comments: list.length ? list : undefined })} onClose={() => setCommenting(null)} />
+              </>
             )}
             {menu?.kind === 'block' && menu.id === b.id && (
               <div className="menu block-menu">
@@ -506,22 +650,23 @@ export function Editor({ page }: { page: Page }) {
                   <>
                     {!VOID.includes(b.type) && <button onClick={() => setMenu({ ...menu, sub: 'turn' })}><span>⇄ 전환</span><small>›</small></button>}
                     {!VOID.includes(b.type) && <button onClick={() => setMenu({ ...menu, sub: 'color' })}><span>🎨 색</span><small>›</small></button>}
-                    <button onClick={() => { duplicate(b); setMenu(null) }}><span>⧉ 복제</span><small>⌘D</small></button>
+                    <button onClick={() => { setCommenting(b.id); setMenu(null); setSel([]) }}><span>💬 댓글</span><small>⌘⇧M</small></button>
+                    <button onClick={() => { targets.length > 1 ? duplicateMany(targets) : duplicate(b); setMenu(null) }}><span>⧉ 복제</span><small>⌘D</small></button>
                     <button onClick={() => { nudge(b, -1); setMenu(null) }}><span>↑ 위로 옮기기</span><small>⌘⇧↑</small></button>
                     <button onClick={() => { nudge(b, 1); setMenu(null) }}><span>↓ 아래로 옮기기</span><small>⌘⇧↓</small></button>
-                    <button className="danger" onClick={() => { remove(b); setMenu(null) }}><span>🗑 삭제</span></button>
+                    <button className="danger" onClick={() => { targets.length > 1 ? removeMany(targets) : remove(b); setMenu(null); setSel([]) }}><span>🗑 삭제{targets.length > 1 ? ` (${targets.length}개)` : ''}</span><small>Del</small></button>
                   </>
                 )}
                 {menu.sub === 'turn' && TURN_INTO.map((t) => {
                   const info = TYPES.find((x) => x.type === t)!
-                  return <button key={t} className={b.type === t ? 'on' : ''} onClick={() => { patch(b.id, { type: t }); setMenu(null) }}><span><i className="ico">{info.icon}</i>{info.label}</span></button>
+                  return <button key={t} className={b.type === t ? 'on' : ''} onClick={() => { patchMany(targets, { type: t }); setMenu(null) }}><span><i className="ico">{info.icon}</i>{info.label}</span></button>
                 })}
                 {menu.sub === 'color' && (
                   <>
                     <div className="menu-label">글자 색</div>
-                    <div className="swatches">{COLORS.map((c) => <button key={c} title={COLOR_LABEL[c]} className={`dot fg-${c}`} onClick={() => { patch(b.id, { color: c }); setMenu(null) }}>A</button>)}</div>
+                    <div className="swatches">{COLORS.map((c) => <button key={c} title={COLOR_LABEL[c]} className={`dot fg-${c}`} onClick={() => { patchMany(targets, { color: c }); setMenu(null) }}>A</button>)}</div>
                     <div className="menu-label">배경 색</div>
-                    <div className="swatches">{COLORS.map((c) => <button key={c} title={COLOR_LABEL[c]} className={`dot bg-${c}`} onClick={() => { patch(b.id, { bg: c }); setMenu(null) }}>&nbsp;</button>)}</div>
+                    <div className="swatches">{COLORS.map((c) => <button key={c} title={COLOR_LABEL[c]} className={`dot bg-${c}`} onClick={() => { patchMany(targets, { bg: c }); setMenu(null) }}>&nbsp;</button>)}</div>
                   </>
                 )}
               </div>
@@ -533,6 +678,7 @@ export function Editor({ page }: { page: Page }) {
         <div
           className="tail"
           onClick={() => {
+            if (dragged.current) { dragged.current = false; return }
             const last = blocks[blocks.length - 1]
             if (last && last.type === 'text' && plain(last.text) === '') return els.current.get(last.id)?.focus()
             const b = newBlock()
@@ -545,7 +691,15 @@ export function Editor({ page }: { page: Page }) {
       {menu?.kind === 'block' && <div className="click-away" onClick={() => setMenu(null)} />}
       {picker && <div className="click-away" onClick={() => setPicker(null)} />}
       {bar && !locked && (
-        <div className="format-bar" style={{ left: bar.x, top: bar.y }} onMouseDown={(e) => e.preventDefault()}>
+        <div className="format-bar" style={{ left: bar.x, top: bar.y }} onMouseDown={(e) => { if ((e.target as HTMLElement).tagName !== 'INPUT') e.preventDefault() }}>
+          {link && (
+            <>
+              <input autoFocus value={link.url} placeholder="https://…" onFocus={(e) => e.currentTarget.select()} onBlur={() => setTimeout(() => setLink((l) => (l === link ? null : l)), 200)} onChange={(e) => setLink({ ...link, url: e.target.value })}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyLink() } if (e.key === 'Escape') setLink(null) }} />
+              <button onClick={applyLink}>적용</button>
+            </>
+          )}
+          {!link && <>
           <button title="굵게 ⌘B" onClick={() => format('bold')}><b>B</b></button>
           <button title="기울임 ⌘I" onClick={() => format('italic')}><i>I</i></button>
           <button title="밑줄 ⌘U" onClick={() => format('underline')}><u>U</u></button>
@@ -556,62 +710,36 @@ export function Editor({ page }: { page: Page }) {
           <button title="글자 색: 파랑" className="fg-blue" onClick={() => format('foreColor', '#337ea9')}>A</button>
           <button title="형광펜" onClick={() => format('hiliteColor', 'rgba(255, 212, 0, 0.35)')}>🖍</button>
           <button title="서식 지우기" onClick={() => format('removeFormat')}>T×</button>
+          <button title="댓글 ⌘⇧M" onClick={() => {
+            const n = getSelection()?.anchorNode
+            const id = ((n instanceof Element ? n : n?.parentElement)?.closest('.content') as HTMLElement | null)?.dataset.id
+            if (id) setCommenting(id)
+          }}>💬</button>
+          </>}
         </div>
       )}
     </div>
   )
 }
 
-function BlockBody(props: { b: Block; number: number; child?: Page; patch: (part: Partial<Block>) => void; editable: React.ReactNode }) {
+function BlockBody(props: { b: Block; number: number; pages: Record<string, Page>; blocks: Block[]; patch: (part: Partial<Block>) => void; editable: React.ReactNode }) {
   const { b, patch } = props
-  const [url, setUrl] = useState('')
   if (b.type === 'divider') return <hr className="divider" />
   if (b.type === 'page') {
-    return <a className="block page" href={`#/p/${b.ref}`}>{props.child?.icon || '📄'} {props.child?.title || '새 페이지'}{props.child?.deleted ? ' (휴지통)' : ''}</a>
+    const child = b.ref ? props.pages[b.ref] : undefined
+    return <a className="block page" href={`#/p/${b.ref}`}>{child?.icon || '📄'} {child?.title || '새 페이지'}{child?.deleted ? ' (휴지통)' : ''}</a>
   }
-  if (b.type === 'image' || b.type === 'bookmark') {
-    if (b.src) {
-      return b.type === 'image'
-        ? <img className="image" src={b.src} alt="" />
-        : <a className="bookmark" href={b.src} target="_blank" rel="noopener noreferrer">🔗 {b.src}</a>
-    }
-    const ok = /^https?:\/\//i.test(url.trim())
-    return (
-      <div className="embed-form">
-        <input
-          placeholder={b.type === 'image' ? '이미지 주소 붙여넣기 (https://…)' : '링크 붙여넣기 (https://…)'}
-          value={url}
-          autoFocus
-          onChange={(e) => setUrl(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && ok) patch({ src: url.trim() }) }}
-        />
-        <button className="primary" disabled={!ok} onClick={() => patch({ src: url.trim() })}>추가</button>
-        {b.type === 'image' && (
-          <label className="file-btn">
-            파일 선택
-            <input type="file" accept="image/*" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f) patch({ src: await shrinkImage(f) }) }} />
-          </label>
-        )}
-      </div>
-    )
-  }
+  if (b.type === 'link') return <PageLink b={b} patch={patch} pages={props.pages} />
+  if (b.type === 'toc') return <Toc blocks={props.blocks} />
+  if (b.type === 'table') return <Table b={b} patch={patch} />
+  if (b.type === 'database') return <DatabaseView b={b} patch={patch} />
+  if (MEDIA.includes(b.type)) return <Media b={b} patch={patch} />
   return (
     <div className={blockClass(b)}>
       <Prefix b={b} number={props.number} onCheck={(v) => patch({ checked: v })} onToggle={() => patch({ collapsed: !b.collapsed })} />
       {props.editable}
     </div>
   )
-}
-
-/** Images are stored inside the page file, so they are scaled down to at most 1400 px first. */
-async function shrinkImage(file: File): Promise<string> {
-  const img = await createImageBitmap(file)
-  const k = Math.min(1, 1400 / Math.max(img.width, img.height))
-  const c = document.createElement('canvas')
-  c.width = Math.round(img.width * k)
-  c.height = Math.round(img.height * k)
-  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
-  return c.toDataURL('image/jpeg', 0.82)
 }
 
 function EditableText(props: {

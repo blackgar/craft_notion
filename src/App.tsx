@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
-import { connect, disconnect, fetchShared, invite, publish, shareUrl, syncNow, unpublish } from './github'
+import { connect, disconnect, fetchShared, invite, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
 import { Page, childrenOf, createPage, deletePage, duplicatePage, restorePage, updatePage, useStore } from './store'
 
 function useHash() {
@@ -23,7 +24,7 @@ export function App() {
 function Workspace({ pageId }: { pageId?: string }) {
   const loaded = useStore((s) => s.loaded)
   const pages = useStore((s) => s.pages)
-  const [panel, setPanel] = useState<'settings' | 'share' | 'search' | 'trash' | null>(null)
+  const [panel, setPanel] = useState<'settings' | 'share' | 'search' | 'trash' | 'move' | null>(null)
   const [more, setMore] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
   const page = pageId && pages[pageId] && !pages[pageId].deleted ? pages[pageId] : undefined
@@ -95,6 +96,8 @@ function Workspace({ pageId }: { pageId?: string }) {
                 <div className="menu right" onClick={() => setMore(false)}>
                   <button onClick={() => navigator.clipboard.writeText(location.href)}><span>🔗 링크 복사</span></button>
                   <button onClick={() => { const id = duplicatePage(page.id); if (id) location.hash = `#/p/${id}` }}><span>⧉ 복제</span></button>
+                  <button onClick={() => navigator.clipboard.writeText([page.title, ...page.blocks.map((x) => x.text.replace(/<[^>]+>/g, ''))].join('\n'))}><span>⎘ 페이지 내용 복사</span></button>
+                  <button onClick={() => setPanel('move')}><span>↪ 옮기기</span></button>
                   <button onClick={() => updatePage(page.id, (p) => ({ ...p, wide: !p.wide }))}><span>↔ 전체 너비</span><small>{page.wide ? '켜짐' : '꺼짐'}</small></button>
                   <button onClick={() => updatePage(page.id, (p) => ({ ...p, locked: !p.locked }))}><span>🔒 페이지 잠금</span><small>{page.locked ? '켜짐' : '꺼짐'}</small></button>
                   <button className="danger" onClick={() => deletePage(page.id)}><span>🗑 휴지통으로 이동</span></button>
@@ -108,6 +111,7 @@ function Workspace({ pageId }: { pageId?: string }) {
       {panel === 'settings' && <Settings onClose={() => setPanel(null)} />}
       {panel === 'search' && <Search pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'trash' && <Trash pages={pages} onClose={() => setPanel(null)} />}
+      {panel === 'move' && page && <Move page={page} pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'share' && page && <Share page={page} onClose={() => setPanel(null)} />}
     </div>
   )
@@ -152,7 +156,7 @@ function Search({ pages, onClose }: { pages: Record<string, Page>; onClose: () =
   const strip = (h: string) => h.replace(/<[^>]+>/g, '')
   const hits = Object.values(pages)
     .filter((p) => !p.deleted)
-    .map((p) => ({ p, line: needle ? p.blocks.map((b) => strip(b.text)).find((t) => t.toLowerCase().includes(needle)) : undefined }))
+    .map((p) => ({ p, line: needle ? p.blocks.map((b) => strip([b.text, ...(b.rows ?? []).flat(), b.db?.title ?? '', ...(b.db?.rows ?? []).map((r) => r.title), b.name ?? ''].join(' '))).find((t) => t.toLowerCase().includes(needle)) : undefined }))
     .filter(({ p, line }) => !needle || p.title.toLowerCase().includes(needle) || line)
     .sort((a, b) => b.p.updatedAt - a.p.updatedAt)
     .slice(0, 30)
@@ -168,6 +172,21 @@ function Search({ pages, onClose }: { pages: Record<string, Page>; onClose: () =
           </a>
         ))}
         {hits.length === 0 && <p className="muted">결과가 없어요.</p>}
+      </div>
+    </Modal>
+  )
+}
+
+/** Picks a new parent for a page. A page can't go under itself or its own sub-pages. */
+function Move({ page, pages, onClose }: { page: Page; pages: Record<string, Page>; onClose: () => void }) {
+  const under = (p: Page): boolean => p.id === page.id || (!!p.parentId && !!pages[p.parentId] && under(pages[p.parentId]))
+  const list = Object.values(pages).filter((p) => !p.deleted && !under(p)).sort((a, b) => a.title.localeCompare(b.title, 'ko'))
+  const go = (parentId: string | null) => { updatePage(page.id, (p) => ({ ...p, parentId })); onClose() }
+  return (
+    <Modal title="옮길 위치 선택" onClose={onClose}>
+      <div className="results">
+        <a onClick={() => go(null)}><b>🏠 최상위 (개인 페이지)</b></a>
+        {list.map((p) => <a key={p.id} onClick={() => go(p.id)}><b>{p.icon || '📄'} {p.title || '새 페이지'}</b></a>)}
       </div>
     </Modal>
   )
@@ -307,7 +326,7 @@ function SharedPage(props: { owner: string; repo: string; shareId: string }) {
       <div className="doc">
       <p className="muted">읽기 전용 공유 페이지</p>
       <h1 className="title">{page.icon} {page.title || '새 페이지'}</h1>
-      <ReadOnlyBlocks blocks={page.blocks} />
+      <FileCtx.Provider value={publicFileUrl(props.owner, props.repo)}><ReadOnlyBlocks blocks={page.blocks} /></FileCtx.Provider>
       </div>
     </div>
   )

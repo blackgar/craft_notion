@@ -1,4 +1,5 @@
-import { Config, Page, getState, mergePages, normalizePage, onEdit, setState, uid } from './store'
+import { get, set } from 'idb-keyval'
+import { Config, Page, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, uid } from './store'
 
 const API = 'https://api.github.com'
 
@@ -74,6 +75,68 @@ async function putFile(cfg: Config, owner: string, repo: string, branch: string 
   return (await r.json()).content.sha as string
 }
 
+// ---- Attachments: kept on this device first, then uploaded to `files/` in the data repository ----
+const MIME: Record<string, string> = {
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg',
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+}
+const typed = (b: Blob, path: string) => {
+  const t = MIME[path.split('.').pop() ?? '']
+  return t && b.type !== t ? new Blob([b], { type: t }) : b
+}
+const blobB64 = (b: Blob) => new Promise<string>((res, rej) => {
+  const r = new FileReader()
+  r.onload = () => res(String(r.result).split(',')[1] ?? '')
+  r.onerror = () => rej(r.error)
+  r.readAsDataURL(b)
+})
+export const MAX_FILE = 25 * 1024 * 1024
+
+export async function storeFile(file: File) {
+  if (file.size > MAX_FILE) throw new Error('25MB보다 큰 파일은 올릴 수 없어요')
+  const ext = (/\.[A-Za-z0-9]{1,8}$/.exec(file.name)?.[0] ?? '').toLowerCase()
+  const path = `files/${uid()}${ext}`
+  await set(`file:${path}`, file)
+  setState({ pendingFiles: [...getState().pendingFiles, path] })
+  notifyEdit()
+  return { src: `gh:${path}`, name: file.name, size: file.size }
+}
+
+async function fileBlob(path: string): Promise<Blob> {
+  const local = (await get(`file:${path}`)) as Blob | undefined
+  if (local) return local
+  const cfg = getState().cfg
+  if (!cfg) throw new Error('GitHub에 연결하면 볼 수 있어요')
+  const r = await gh(cfg.token, `/repos/${cfg.owner}/${cfg.repo}/contents/${path}?ref=${cfg.branch}`, {
+    headers: { Accept: 'application/vnd.github.raw+json' },
+  })
+  if (!r.ok) await fail(r, '파일 받기')
+  const b = await r.blob()
+  await set(`file:${path}`, b)
+  return b
+}
+
+const urls = new Map<string, string>()
+/** A local address for a `gh:files/…` attachment. */
+export async function fileUrl(src: string) {
+  const path = src.slice(3)
+  let u = urls.get(path)
+  if (!u) { u = URL.createObjectURL(typed(await fileBlob(path), path)); urls.set(path, u) }
+  return u
+}
+/** The same for a published page, read from the public repository without signing in. */
+export const publicFileUrl = (owner: string, repo: string) => async (src: string) => {
+  const path = src.slice(3)
+  let u = urls.get(`public:${path}`)
+  if (!u) {
+    const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/${path}`)
+    if (!r.ok) throw new Error('파일을 찾을 수 없어요')
+    u = URL.createObjectURL(typed(await r.blob(), path))
+    urls.set(`public:${path}`, u)
+  }
+  return u
+}
+
 let running = false
 let treeEtag = ''
 let lastRemote: Record<string, string> = {}
@@ -123,6 +186,19 @@ export async function syncNow() {
       const isDirty = s.dirty.includes(id)
       const page = mine && isDirty ? mergePages(mine, theirs) : theirs
       setState({ pages: { ...s.pages, [id]: page }, shas: { ...s.shas, [id]: sha } })
+    }
+
+    // Attachments go first, so a page never points at a file that isn't there yet.
+    for (const path of [...getState().pendingFiles]) {
+      const blob = (await get(`file:${path}`)) as Blob | undefined
+      if (blob) {
+        const r = await gh(cfg.token, `${base}/contents/${path}`, {
+          method: 'PUT',
+          body: JSON.stringify({ message: `add ${path}`, content: await blobB64(blob), branch: cfg.branch }),
+        })
+        if (!r.ok && r.status !== 422) await fail(r, '파일 올리기') // 422: already there
+      }
+      setState({ pendingFiles: getState().pendingFiles.filter((p) => p !== path) })
     }
 
     // Upload what changed here, one file at a time.
@@ -179,7 +255,18 @@ export async function publish(page: Page): Promise<{ url: string; shareId: strin
   const path = `shared/${shareId}.json`
   const cur = await gh(cfg.token, `/repos/${cfg.login}/${cfg.publicRepo}/contents/${path}`)
   const sha = cur.ok ? ((await cur.json()).sha as string) : undefined
-  const copy = { title: page.title, icon: page.icon, cover: page.cover, v: page.v, blocks: page.blocks, updatedAt: page.updatedAt }
+  // Comments stay private; attachments are copied next to the page.
+  const blocks = page.blocks.map((b) => ({ ...b, comments: undefined }))
+  for (const b of blocks) {
+    if (!b.src?.startsWith('gh:')) continue
+    const path = b.src.slice(3)
+    const r = await gh(cfg.token, `/repos/${cfg.login}/${cfg.publicRepo}/contents/${path}`, {
+      method: 'PUT',
+      body: JSON.stringify({ message: `add ${path}`, content: await blobB64(await fileBlob(path)) }),
+    })
+    if (!r.ok && r.status !== 422) await fail(r, '첨부 파일 공개')
+  }
+  const copy = { title: page.title, icon: page.icon, cover: page.cover, v: page.v, blocks, updatedAt: page.updatedAt }
   const ok = await putFile(cfg, cfg.login, cfg.publicRepo, undefined, path, JSON.stringify(copy), sha)
   if (!ok) throw new Error('공개 사본을 올리지 못했어요. 다시 시도해 주세요')
   return { url: shareUrl(cfg, shareId), shareId }

@@ -4,6 +4,22 @@ import { useSyncExternalStore } from 'react'
 export type BlockType =
   | 'text' | 'h1' | 'h2' | 'h3' | 'todo' | 'bullet' | 'number' | 'toggle' | 'quote' | 'callout' | 'code'
   | 'divider' | 'page' | 'image' | 'bookmark'
+  | 'h4' | 'table' | 'database' | 'video' | 'audio' | 'file' | 'embed' | 'toc' | 'link'
+
+export interface Comment { id: string; text: string; by: string; at: number }
+export interface DbOption { id: string; name: string; color: string }
+export interface DbProp { id: string; name: string; type: 'text' | 'number' | 'select' | 'date' | 'checkbox'; options?: DbOption[] }
+export interface DbRow { id: string; title: string; values: Record<string, string | number | boolean>; note?: string }
+/** A small database kept inside its block: rows, their properties, and how they are shown. */
+export interface Database {
+  title: string
+  view: 'table' | 'board'
+  props: DbProp[]
+  rows: DbRow[]
+  /** The select property whose options are the board's columns. */
+  groupBy?: string
+  sort?: { prop: string; dir: 1 | -1 }
+}
 
 export interface Block {
   id: string
@@ -16,8 +32,16 @@ export interface Block {
   /** Colour names from the palette in styles.css. */
   color?: string
   bg?: string
-  /** Image data or address; a bookmark's address. */
+  /** An address, image data, or `gh:files/…` for a file kept in the data repository. */
   src?: string
+  /** File name and size in bytes of an attachment. */
+  name?: string
+  size?: number
+  /** Cells of a simple table, as inline HTML. */
+  rows?: string[][]
+  header?: boolean
+  db?: Database
+  comments?: Comment[]
   indent?: number
   /** For a `page` block: the id of the child page. */
   ref?: string
@@ -66,6 +90,8 @@ export interface State {
   loaded: boolean
   pages: Record<string, Page>
   dirty: string[]
+  /** Paths of attachments saved on this device but not uploaded yet. */
+  pendingFiles: string[]
   shas: Record<string, string>
   cfg: Config | null
   sync: SyncState
@@ -78,9 +104,15 @@ export function normalizePage(p: Page): Page {
   return { ...p, removed: p.removed ?? {}, v: 2, blocks: p.blocks.map((b) => ({ ...b, text: esc(b.text) })) }
 }
 export const uid = () => crypto.randomUUID().replace(/-/g, '')
+export const newDatabase = (view: 'table' | 'board'): Database => ({
+  title: '', view, groupBy: 'status', rows: [],
+  props: [{ id: 'status', name: '상태', type: 'select', options: [
+    { id: 'todo', name: '시작 전', color: 'gray' }, { id: 'doing', name: '진행 중', color: 'blue' }, { id: 'done', name: '완료', color: 'green' },
+  ] }],
+})
 export const newBlock = (type: BlockType = 'text', text = ''): Block => ({ id: uid(), type, text, updatedAt: Date.now() })
 
-let state: State = { loaded: false, pages: {}, dirty: [], shas: {}, cfg: null, sync: { status: 'idle', message: '', at: 0 } }
+let state: State = { loaded: false, pages: {}, dirty: [], pendingFiles: [], shas: {}, cfg: null, sync: { status: 'idle', message: '', at: 0 } }
 const listeners = new Set<() => void>()
 const editListeners = new Set<() => void>()
 let saveTimer: number | undefined
@@ -92,8 +124,8 @@ export function setState(patch: Partial<State>) {
   if (!state.loaded) return
   clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => {
-    const { pages, dirty, shas, cfg } = state
-    set(KEY, { pages, dirty, shas, cfg })
+    const { pages, dirty, shas, cfg, pendingFiles } = state
+    set(KEY, { pages, dirty, shas, cfg, pendingFiles })
   }, 300)
 }
 export function useStore<T>(sel: (s: State) => T): T {
@@ -101,6 +133,7 @@ export function useStore<T>(sel: (s: State) => T): T {
 }
 /** Called after every local edit; the sync engine uses it to schedule an upload. */
 export const onEdit = (l: () => void) => { editListeners.add(l) }
+export const notifyEdit = () => editListeners.forEach((l) => l())
 
 export async function load() {
   const saved = (await get(KEY)) as Partial<State> | undefined
