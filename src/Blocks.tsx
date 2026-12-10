@@ -22,7 +22,7 @@ function useSrc(src?: string): [string, string] {
 }
 
 /** One editable rich-text cell. The DOM owns the text while it has focus. */
-function Cell(props: { html: string; readOnly?: boolean; onChange: (html: string) => void; onFocus?: () => void; onEnter?: () => void }) {
+function Cell(props: { html: string; readOnly?: boolean; multiline?: boolean; placeholder?: string; onChange: (html: string) => void; onFocus?: () => void; onEnter?: () => void }) {
   const ref = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     const el = ref.current
@@ -36,7 +36,8 @@ function Cell(props: { html: string; readOnly?: boolean; onChange: (html: string
       suppressContentEditableWarning
       onInput={(e) => props.onChange(sanitize(e.currentTarget.innerHTML))}
       onFocus={props.onFocus}
-      onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); props.onEnter?.() } }}
+      data-placeholder={props.placeholder}
+      onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); props.multiline ? document.execCommand('insertLineBreak') : props.onEnter?.() } }}
       onPaste={(e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain').replace(/\s*\n\s*/g, ' ')) }}
     />
   )
@@ -77,7 +78,59 @@ export function Table({ b, patch, readOnly }: Props) {
   )
 }
 
+/** Side-by-side columns of text. */
+export function Columns({ b, patch, readOnly }: Props) {
+  const cols = b.rows?.[0] ?? ['', '']
+  const [at, setAt] = useState(0)
+  return (
+    <div className="tbl-box">
+      <div className="cols">
+        {cols.map((c, j) => (
+          <Cell key={j} html={c} multiline readOnly={readOnly} placeholder="내용을 입력하세요" onFocus={() => setAt(j)} onChange={(h) => patch({ rows: [cols.map((x, y) => (y === j ? h : x))] }, `col${j}`)} />
+        ))}
+      </div>
+      {!readOnly && (
+        <div className="tbl-tools">
+          <button disabled={cols.length >= 5} onClick={() => patch({ rows: [[...cols, '']] })}>＋ 열</button>
+          <button disabled={cols.length < 2} onClick={() => patch({ rows: [cols.filter((_, j) => j !== Math.min(at, cols.length - 1))] })}>열 삭제</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A block equation written in TeX. Click to edit. */
+export function Equation({ b, patch, readOnly }: Props) {
+  const [edit, setEdit] = useState(!b.tex && !readOnly)
+  const [html, setHtml] = useState('')
+  useEffect(() => {
+    let on = true
+    if (!b.tex) { setHtml(''); return }
+    Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(([k]) => {
+      if (on) setHtml(k.default.renderToString(b.tex!, { displayMode: true, throwOnError: false }))
+    })
+    return () => { on = false }
+  }, [b.tex])
+  return (
+    <div className="equation" onClick={() => { if (!readOnly) setEdit(true) }}>
+      {html ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <span className="muted">수식을 입력하세요 (TeX)</span>}
+      {edit && (
+        <textarea
+          autoFocus
+          value={b.tex ?? ''}
+          placeholder="E = mc^2"
+          onChange={(e) => patch({ tex: e.target.value }, 'tex')}
+          onBlur={() => setEdit(false)}
+          onKeyDown={(e) => { if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); setEdit(false) } }}
+        />
+      )}
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- database
+const VIEWS: [Database['view'], string][] = [['table', '▦ 표'], ['board', '▥ 보드'], ['list', '☰ 리스트'], ['gallery', '▣ 갤러리'], ['calendar', '🗓 캘린더']]
+const pad = (n: number) => String(n).padStart(2, '0')
 
 const OPT_COLORS = ['gray', 'blue', 'green', 'yellow', 'orange', 'red', 'purple', 'pink', 'brown']
 const PROP_TYPES: [DbProp['type'], string, string][] = [['text', '텍스트', '≡'], ['number', '숫자', '#'], ['select', '선택', '◉'], ['date', '날짜', '▦'], ['checkbox', '체크박스', '☑']]
@@ -145,6 +198,7 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
   const [q, setQ] = useState('')
   const [dragRow, setDragRow] = useState<string | null>(null)
   const [groupName, setGroupName] = useState('')
+  const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const set = (part: Partial<Database>, tag?: string) => patch({ db: { ...db, ...part } }, tag)
   const setRow = (id: string, part: Partial<DbRow>) => set({ rows: db.rows.map((r) => (r.id === id ? { ...r, ...part } : r)) }, `row${id}`)
   const setVal = (id: string, prop: string, v: string | number | boolean) =>
@@ -172,6 +226,16 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
 
   const needle = q.trim().toLowerCase()
   let rows = db.rows.filter((r) => !needle || `${r.title} ${Object.values(r.values).join(' ')}`.toLowerCase().includes(needle))
+  const fp = db.filter && db.props.find((p) => p.id === db.filter!.prop)
+  if (fp && db.filter!.value !== '') {
+    const want = db.filter!.value
+    rows = rows.filter((r) => {
+      const v = r.values[fp.id]
+      if (fp.type === 'checkbox') return String(!!v) === want
+      if (fp.type === 'select') return v === want
+      return String(v ?? '').toLowerCase().includes(want.toLowerCase())
+    })
+  }
   if (db.sort) {
     const { prop, dir } = db.sort
     const key = (r: DbRow) => (prop === 'title' ? r.title : r.values[prop] ?? '')
@@ -195,9 +259,22 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
       <div className="db-head">
         <input className="db-title" value={db.title} placeholder="새 데이터베이스" readOnly={readOnly} onChange={(e) => set({ title: e.target.value }, 'dbtitle')} />
         <div className="db-tools">
-          <button className={db.view === 'table' ? 'on' : ''} onClick={() => set({ view: 'table' })}>▦ 표</button>
-          <button className={db.view === 'board' ? 'on' : ''} onClick={() => set({ view: 'board' })}>▥ 보드</button>
+          {VIEWS.map(([v, label]) => <button key={v} className={db.view === v ? 'on' : ''} onClick={() => set({ view: v })}>{label}</button>)}
           <input className="db-search" placeholder="검색" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select className="db-search" title="필터" value={db.filter?.prop ?? ''} onChange={(e) => set({ filter: e.target.value ? { prop: e.target.value, value: '' } : undefined })}>
+            <option value="">필터 없음</option>
+            {db.props.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          {fp && (fp.type === 'select' || fp.type === 'checkbox' ? (
+            <select className="db-search" value={db.filter!.value} onChange={(e) => set({ filter: { prop: fp.id, value: e.target.value } })}>
+              <option value="">전체</option>
+              {fp.type === 'select'
+                ? fp.options?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)
+                : [<option key="t" value="true">체크됨</option>, <option key="f" value="false">체크 안 됨</option>]}
+            </select>
+          ) : (
+            <input className="db-search" placeholder="포함하는 값" value={db.filter!.value} onChange={(e) => set({ filter: { prop: fp.id, value: e.target.value } }, 'filter')} />
+          ))}
           {!readOnly && <button className="primary" onClick={() => setOpen(addRow())}>새로 만들기</button>}
         </div>
       </div>
@@ -295,6 +372,63 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
           )}
         </div>
       )}
+      {(db.view === 'list' || db.view === 'gallery') && (
+        <div className={db.view === 'list' ? 'db-list' : 'db-gallery'}>
+          {rows.map((r) => (
+            <div key={r.id} className={db.view === 'list' ? 'db-item' : 'card big'} onClick={() => setOpen(r.id)}>
+              {db.view === 'gallery' && <div className="preview">{r.note}</div>}
+              <b>{db.view === 'list' ? '📄 ' : ''}{r.title || '제목 없음'}</b>
+              <span className="chips">{db.props.map((p) => { const v = showValue(p, r.values[p.id]); return v && <small key={p.id}>{v}</small> })}</span>
+            </div>
+          ))}
+          {!readOnly && <button className="db-new" onClick={() => setOpen(addRow())}>＋ 새 페이지</button>}
+        </div>
+      )}
+
+      {db.view === 'calendar' && (() => {
+        const dp = db.props.find((p) => p.type === 'date')
+        if (!dp) return <p className="muted">캘린더는 '날짜' 속성이 필요해요. {!readOnly && <button onClick={() => set({ props: [...db.props, { id: uid(), name: '날짜', type: 'date' }] })}>날짜 속성 만들기</button>}</p>
+        const y = month.getFullYear(), m = month.getMonth()
+        const lead = new Date(y, m, 1).getDay()
+        const days = new Date(y, m + 1, 0).getDate()
+        const today = new Date()
+        const todayIso = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`
+        return (
+          <div className="cal">
+            <div className="cal-head">
+              <b>{y}년 {m + 1}월</b>
+              <span>
+                <button onClick={() => setMonth(new Date(y, m - 1, 1))}>‹</button>
+                <button onClick={() => setMonth(new Date(today.getFullYear(), today.getMonth(), 1))}>오늘</button>
+                <button onClick={() => setMonth(new Date(y, m + 1, 1))}>›</button>
+              </span>
+            </div>
+            <div className="cal-grid">
+              {['일', '월', '화', '수', '목', '금', '토'].map((d) => <div key={d} className="cal-dow">{d}</div>)}
+              {Array.from({ length: Math.ceil((lead + days) / 7) * 7 }, (_, i) => {
+                const d = i - lead + 1
+                if (d < 1 || d > days) return <div key={i} className="cal-day off" />
+                const iso = `${y}-${pad(m + 1)}-${pad(d)}`
+                return (
+                  <div
+                    key={i}
+                    className={`cal-day${iso === todayIso ? ' today' : ''}`}
+                    onDragOver={(e) => { if (dragRow) e.preventDefault() }}
+                    onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (dragRow) setVal(dragRow, dp.id, iso); setDragRow(null) }}
+                  >
+                    <div className="cal-num"><span>{d}</span>{!readOnly && <button title="이 날짜에 추가" onClick={() => setOpen(addRow({ [dp.id]: iso }))}>＋</button>}</div>
+                    {rows.filter((r) => r.values[dp.id] === iso).map((r) => (
+                      <div key={r.id} className="cal-item" draggable={!readOnly}
+                        onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData('text/plain', r.id); setDragRow(r.id) }}
+                        onDragEnd={() => setDragRow(null)} onClick={() => setOpen(r.id)}>{r.title || '제목 없음'}</div>
+                    ))}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })()}
       {propMenu && <div className="click-away" onClick={() => setPropMenu(null)} />}
 
       {row && (
@@ -426,7 +560,7 @@ export function PageLink({ b, patch, pages, readOnly }: Props & { pages: Record<
   )
 }
 
-export function Comments(props: { list: Comment[]; author: string; onChange: (list: Comment[]) => void; onClose: () => void }) {
+export function Comments(props: { list: Comment[]; author: string; inline?: boolean; onChange: (list: Comment[]) => void; onClose: () => void }) {
   const [text, setText] = useState('')
   const add = () => {
     if (!text.trim()) return
@@ -435,7 +569,7 @@ export function Comments(props: { list: Comment[]; author: string; onChange: (li
   }
   const when = (t: number) => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   return (
-    <div className="comments">
+    <div className={`comments${props.inline ? ' inline' : ''}`}>
       {props.list.map((c) => (
         <div key={c.id} className="comment">
           <div><b>{c.by}</b> <small className="muted">{when(c.at)}</small><button title="댓글 삭제" onClick={() => props.onChange(props.list.filter((x) => x.id !== c.id))}>×</button></div>
@@ -443,7 +577,7 @@ export function Comments(props: { list: Comment[]; author: string; onChange: (li
         </div>
       ))}
       <div className="line">
-        <input placeholder="댓글 추가" autoFocus value={text} onChange={(e) => setText(e.target.value)}
+        <input placeholder="댓글 추가" autoFocus={!props.inline || !props.list.length} value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add(); if (e.key === 'Escape') props.onClose() }} />
         <button className="primary" disabled={!text.trim()} onClick={add}>↑</button>
       </div>

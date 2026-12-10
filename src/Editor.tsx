@@ -1,5 +1,5 @@
 import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Comments, DatabaseView, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
+import { Columns, Comments, DatabaseView, Equation, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
 import { storeFile } from './github'
 import { plain, sanitize } from './inline'
 import { Block, BlockType, Page, createPage, esc, newBlock, newDatabase, redo, uid, undo, updatePage, useStore } from './store'
@@ -28,8 +28,13 @@ export const TYPES: { type: BlockType; label: string; hint: string; icon: string
   { type: 'bookmark', label: '웹 북마크', hint: '', icon: '🔗' },
   { type: 'embed', label: '임베드', hint: '', icon: '⧉' },
   { type: 'toc', label: '목차', hint: '', icon: '☰' },
+  { type: 'columns', label: '열 (단 나누기)', hint: '', icon: '▯▯' },
+  { type: 'equation', label: '수식 블록', hint: '', icon: '∑' },
   { type: 'database', label: '표 보기 (데이터베이스)', hint: '', icon: '▤', variant: 'table' },
   { type: 'database', label: '보드 보기 (데이터베이스)', hint: '', icon: '▥', variant: 'board' },
+  { type: 'database', label: '리스트 보기 (데이터베이스)', hint: '', icon: '☰', variant: 'list' },
+  { type: 'database', label: '갤러리 보기 (데이터베이스)', hint: '', icon: '▣', variant: 'gallery' },
+  { type: 'database', label: '캘린더 보기 (데이터베이스)', hint: '', icon: '🗓', variant: 'calendar' },
 ]
 const TURN_INTO: BlockType[] = ['text', 'h1', 'h2', 'h3', 'h4', 'bullet', 'number', 'todo', 'toggle', 'callout', 'quote', 'code']
 const SHORTCUTS: [string, BlockType][] = [
@@ -39,7 +44,7 @@ const SHORTCUTS: [string, BlockType][] = [
 const KEEPS_TYPE: BlockType[] = ['todo', 'bullet', 'number']
 /** Blocks with no editable text. */
 const MEDIA: BlockType[] = ['image', 'bookmark', 'video', 'audio', 'file', 'embed']
-const VOID: BlockType[] = ['divider', 'page', 'link', 'table', 'database', 'toc', ...MEDIA]
+const VOID: BlockType[] = ['divider', 'page', 'link', 'table', 'database', 'toc', 'columns', 'equation', ...MEDIA]
 /** Clipboard format that keeps block types when copying inside the app. */
 const CLIP = 'application/x-blocknotes'
 const noop = () => {}
@@ -195,6 +200,8 @@ export function ReadOnlyBlocks({ blocks }: { blocks: Block[] }) {
         if (b.type === 'link') return <PageLink key={b.id} b={b} patch={noop} pages={{}} readOnly />
         if (b.type === 'toc') return <Toc key={b.id} blocks={blocks} />
         if (b.type === 'table') return <Table key={b.id} b={b} patch={noop} readOnly />
+        if (b.type === 'columns') return <Columns key={b.id} b={b} patch={noop} readOnly />
+        if (b.type === 'equation') return <Equation key={b.id} b={b} patch={noop} readOnly />
         if (b.type === 'database') return <FrozenDb key={b.id} b={b} />
         if (MEDIA.includes(b.type)) return <Media key={b.id} b={b} patch={noop} readOnly />
         return (
@@ -216,10 +223,11 @@ function FrozenDb({ b }: { b: Block }) {
 
 type Menu =
   | { kind: 'slash'; id: string; query: string; index: number }
+  | { kind: 'mention'; id: string; query: string; index: number }
   | { kind: 'block'; id: string; sub?: 'turn' | 'color' }
   | null
 
-export function Editor({ page }: { page: Page }) {
+export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }) {
   const els = useRef(new Map<string, HTMLDivElement>())
   const root = useRef<HTMLDivElement | null>(null)
   const titleEl = useRef<HTMLInputElement | null>(null)
@@ -244,6 +252,17 @@ export function Editor({ page }: { page: Page }) {
 
   // A new page opens with the caret in its title (after the previous page's block lets go of focus).
   useEffect(() => { if (!page.title) setTimeout(() => titleEl.current?.focus(), 0) }, [])
+  // Opened from a block link: bring that block into view and mark it.
+  useEffect(() => {
+    if (!focusBlock) return
+    const t = setTimeout(() => {
+      root.current?.querySelector(`[data-block="${focusBlock}"]`)?.scrollIntoView({ block: 'center' })
+      setSel([focusBlock])
+    }, 100)
+    return () => clearTimeout(t)
+  }, [focusBlock])
+  const barBlock = useRef('')
+  const [pageTalk, setPageTalk] = useState(false)
   useLayoutEffect(() => {
     const f = focusNext.current
     if (!f) return
@@ -258,6 +277,7 @@ export function Editor({ page }: { page: Page }) {
       const s = getSelection()
       const inText = s?.anchorNode && root.current?.contains(s.anchorNode) && (s.anchorNode instanceof Element ? s.anchorNode : s.anchorNode.parentElement)?.closest('.content')
       if (!s || s.isCollapsed || !s.rangeCount || !inText) return setBar(null)
+      barBlock.current = (inText as HTMLElement).dataset.id ?? ''
       const r = s.getRangeAt(0).getBoundingClientRect()
       setBar({ x: Math.max(8, Math.min(r.left, innerWidth - 340)), y: Math.max(8, r.top - 44) })
     }
@@ -483,7 +503,8 @@ export function Editor({ page }: { page: Page }) {
       setDom(b.id, '')
       const extra: Partial<Block> =
         type === 'table' ? { rows: [['', '', ''], ['', '', ''], ['', '', '']] }
-        : type === 'database' ? { db: newDatabase(variant === 'board' ? 'board' : 'table') }
+        : type === 'columns' ? { rows: [['', '']] }
+        : type === 'database' ? { db: newDatabase((variant ?? 'table') as 'table') }
         : {}
       change((bs) => bs.flatMap((x) => (x.id === b.id ? [{ ...x, type, text: '', src: undefined, ref: undefined, ...extra, updatedAt: Date.now() }, next] : [x])))
       if (type === 'divider') focusNext.current = { id: next.id, offset: 0 }
@@ -503,7 +524,15 @@ export function Editor({ page }: { page: Page }) {
     }
     if (b.type !== 'code') inlineMarkdown()
     patch(b.id, { text: sanitize(el.innerHTML) }, `type${b.id}`)
-    setMenu(b.type === 'text' && text.startsWith('/') ? { kind: 'slash', id: b.id, query: text.slice(1).toLowerCase(), index: 0 } : null)
+    const s = getSelection()
+    const node = s?.anchorNode
+    const typed = node && node.nodeType === Node.TEXT_NODE ? (node as Text).data.slice(0, s!.anchorOffset) : ''
+    const at = b.type !== 'code' ? /(?:^|\s)@([^\s@]{0,20})$/.exec(typed) : null
+    setMenu(
+      b.type === 'text' && text.startsWith('/') ? { kind: 'slash', id: b.id, query: text.slice(1).toLowerCase(), index: 0 }
+      : at ? { kind: 'mention', id: b.id, query: at[1].toLowerCase(), index: 0 }
+      : null,
+    )
   }
   /** Saves a block's DOM after a formatting command changed it. */
   const syncFromDom = () => {
@@ -512,6 +541,39 @@ export function Editor({ page }: { page: Page }) {
     const id = el?.dataset.id
     if (el && id) patch(id, { text: sanitize(el.innerHTML) })
   }
+  /** Replaces the `@…` being typed with a link to a page, or with today's date. */
+  const insertMention = (b: Block, html: string) => {
+    const s = getSelection()
+    const n = s?.anchorNode
+    const el = els.current.get(b.id)
+    setMenu(null)
+    if (!s || !n || n.nodeType !== Node.TEXT_NODE || !el) return
+    const i = (n as Text).data.slice(0, s.anchorOffset).lastIndexOf('@')
+    if (i < 0) return
+    const r = document.createRange()
+    r.setStart(n, i)
+    r.setEnd(n, s.anchorOffset)
+    r.deleteContents()
+    const t = document.createElement('template')
+    t.innerHTML = html
+    const made = t.content.firstChild as ChildNode
+    r.insertNode(made)
+    const gap = document.createTextNode(' ')
+    made.after(gap)
+    const after = document.createRange()
+    after.setStart(gap, 1)
+    after.collapse(true)
+    s.removeAllRanges()
+    s.addRange(after)
+    patch(b.id, { text: sanitize(el.innerHTML) })
+  }
+  const mentionItems = menu?.kind === 'mention'
+    ? [
+        ...('오늘 today'.includes(menu.query) ? [{ label: `🗓 오늘 — ${new Date().toLocaleDateString('ko-KR')}`, html: `<span style="color: rgb(138, 134, 125);">@${new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })}</span>` }] : []),
+        ...Object.values(pages).filter((p) => !p.deleted && p.id !== page.id && p.title.toLowerCase().includes(menu.query)).slice(0, 8)
+          .map((p) => ({ label: `${p.icon || '📄'} ${p.title || '새 페이지'}`, html: `<a href="#/p/${p.id}">${p.icon || '📄'} ${esc(p.title || '새 페이지')}</a>` })),
+      ]
+    : []
   const format = (cmd: string, value?: string) => {
     document.execCommand('styleWithCSS', false, 'true')
     if (cmd === 'code') {
@@ -560,7 +622,7 @@ export function Editor({ page }: { page: Page }) {
     const mod = e.metaKey || e.ctrlKey
     const key = e.key.toLowerCase()
 
-    if (e.key === 'Escape' && menu?.kind !== 'slash') { el.blur(); getSelection()?.removeAllRanges(); return setSel([b.id]) }
+    if (e.key === 'Escape' && menu?.kind !== 'slash' && menu?.kind !== 'mention') { el.blur(); getSelection()?.removeAllRanges(); return setSel([b.id]) }
     // ⌘⌥0–8 (Ctrl+Alt on Windows) change the block's type.
     const quick: BlockType[] = ['text', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number', 'toggle', 'code']
     if (mod && e.altKey && /^Digit[0-8]$/.test(e.code)) { e.preventDefault(); return patch(b.id, { type: quick[Number(e.code.slice(5))] }) }
@@ -571,6 +633,14 @@ export function Editor({ page }: { page: Page }) {
       el.blur()
       getSelection()?.removeAllRanges()
       return setSel(next ? [b.id, next.id] : [b.id])
+    }
+    if (menu?.kind === 'mention' && mentionItems.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        return setMenu({ ...menu, index: (menu.index + (e.key === 'ArrowDown' ? 1 : -1) + mentionItems.length) % mentionItems.length })
+      }
+      if (e.key === 'Enter') { e.preventDefault(); return insertMention(b, mentionItems[menu.index].html) }
+      if (e.key === 'Escape') return setMenu(null)
     }
     if (menu?.kind === 'slash' && slashItems.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -706,6 +776,14 @@ export function Editor({ page }: { page: Page }) {
   const locked = !!page.locked
   return (
     <div className={`editor${page.wide ? ' wide' : ''}`} ref={root} onMouseDown={onRootDown}
+      onClick={(e) => {
+        // Links inside editable text don't open by themselves.
+        const a = (e.target as HTMLElement).closest('.content a, .cell a') as HTMLAnchorElement | null
+        const href = a?.getAttribute('href')
+        if (!href) return
+        e.preventDefault()
+        href.startsWith('#') ? (location.hash = href) : window.open(href, '_blank', 'noopener')
+      }}
       onDragOver={(e) => { if (!drag && e.dataTransfer.types.includes('Files')) e.preventDefault() }}
       onDrop={(e) => {
         const files = [...e.dataTransfer.files]
@@ -722,6 +800,7 @@ export function Editor({ page }: { page: Page }) {
           <div className="head-actions">
             {!page.icon && <button onClick={() => setPicker('icon')}>☺ 아이콘 추가</button>}
             <button onClick={() => setPicker(picker === 'cover' ? null : 'cover')}>▣ {page.cover ? '커버 변경' : '커버 추가'}</button>
+            {!page.comments?.length && <button onClick={() => setPageTalk(!pageTalk)}>💬 댓글 추가</button>}
           </div>
         )}
         {picker === 'icon' && (
@@ -752,6 +831,9 @@ export function Editor({ page }: { page: Page }) {
           }
         }}
       />
+      {(pageTalk || !!page.comments?.length) && (
+        <Comments inline list={page.comments ?? []} author={author} onChange={(list) => updatePage(page.id, (p) => ({ ...p, comments: list.length ? list : undefined }))} onClose={() => setPageTalk(false)} />
+      )}
       {locked ? <ReadOnlyBlocks blocks={blocks} /> : blocks.map((b, i) => {
         if (hidden.has(i)) return null
         const targets = sel.includes(b.id) ? sel : [b.id]
@@ -790,7 +872,7 @@ export function Editor({ page }: { page: Page }) {
                   onInput={(el) => onInput(b, el)}
                   onKeyDown={(e) => onKeyDown(e, b, i)}
                   onPaste={(e) => onPaste(e, b)}
-                  onBlur={() => setTimeout(() => setMenu((m) => (m?.kind === 'slash' && m.id === b.id ? null : m)), 150)}
+                  onBlur={() => setTimeout(() => setMenu((m) => ((m?.kind === 'slash' || m?.kind === 'mention') && m.id === b.id ? null : m)), 150)}
                 />
               }
             />
@@ -802,6 +884,14 @@ export function Editor({ page }: { page: Page }) {
                     <span><i className="ico">{t.icon}</i>{t.label}</span>
                     <small>{t.hint}</small>
                   </button>
+                ))}
+              </div>
+            )}
+            {menu?.kind === 'mention' && menu.id === b.id && mentionItems.length > 0 && (
+              <div className="menu">
+                <div className="menu-label">멘션</div>
+                {mentionItems.map((t, k) => (
+                  <button key={t.html} className={k === menu.index ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); insertMention(b, t.html) }}><span>{t.label}</span></button>
                 ))}
               </div>
             )}
@@ -819,6 +909,7 @@ export function Editor({ page }: { page: Page }) {
                     {!VOID.includes(b.type) && <button onClick={() => setMenu({ ...menu, sub: 'turn' })}><span>⇄ 전환</span><small>›</small></button>}
                     {!VOID.includes(b.type) && <button onClick={() => setMenu({ ...menu, sub: 'color' })}><span>🎨 색</span><small>›</small></button>}
                     <button onClick={() => { setCommenting(b.id); setMenu(null); setSel([]) }}><span>💬 댓글</span><small>⌘⇧M</small></button>
+                    <button onClick={() => { navigator.clipboard.writeText(`${location.origin}${location.pathname}#/p/${page.id}?b=${b.id}`); setMenu(null) }}><span>🔗 블록 링크 복사</span></button>
                     <button onClick={() => { targets.length > 1 ? duplicateMany(targets) : duplicate(b); setMenu(null) }}><span>⧉ 복제</span><small>⌘D</small></button>
                     <button onClick={() => { nudge(b, -1); setMenu(null) }}><span>↑ 위로 옮기기</span><small>⌘⇧↑</small></button>
                     <button onClick={() => { nudge(b, 1); setMenu(null) }}><span>↓ 아래로 옮기기</span><small>⌘⇧↓</small></button>
@@ -860,7 +951,7 @@ export function Editor({ page }: { page: Page }) {
       {menu?.kind === 'block' && <div className="click-away" onClick={() => setMenu(null)} />}
       {picker && <div className="click-away" onClick={() => setPicker(null)} />}
       {bar && !locked && (
-        <div className="format-bar" style={{ left: bar.x, top: bar.y }} onMouseDown={(e) => { if ((e.target as HTMLElement).tagName !== 'INPUT') e.preventDefault() }}>
+        <div className="format-bar" style={{ left: bar.x, top: bar.y }} onMouseDown={(e) => { if (!/^(INPUT|SELECT|OPTION)$/.test((e.target as HTMLElement).tagName)) e.preventDefault() }}>
           {link && (
             <>
               <input autoFocus value={link.url} placeholder="https://…" onFocus={(e) => e.currentTarget.select()} onBlur={() => setTimeout(() => setLink((l) => (l === link ? null : l)), 200)} onChange={(e) => setLink({ ...link, url: e.target.value })}
@@ -869,6 +960,10 @@ export function Editor({ page }: { page: Page }) {
             </>
           )}
           {!link && <>
+          <select title="블록 종류 바꾸기" value="" onChange={(e) => { if (barBlock.current) patch(barBlock.current, { type: e.target.value as BlockType }) }}>
+            <option value="" disabled>전환</option>
+            {TURN_INTO.map((t) => <option key={t} value={t}>{TYPES.find((x) => x.type === t)!.label}</option>)}
+          </select>
           <button title="굵게 ⌘B" onClick={() => format('bold')}><b>B</b></button>
           <button title="기울임 ⌘I" onClick={() => format('italic')}><i>I</i></button>
           <button title="밑줄 ⌘U" onClick={() => format('underline')}><u>U</u></button>
@@ -901,6 +996,8 @@ function BlockBody(props: { b: Block; number: number; pages: Record<string, Page
   if (b.type === 'link') return <PageLink b={b} patch={patch} pages={props.pages} />
   if (b.type === 'toc') return <Toc blocks={props.blocks} />
   if (b.type === 'table') return <Table b={b} patch={patch} />
+  if (b.type === 'columns') return <Columns b={b} patch={patch} />
+  if (b.type === 'equation') return <Equation b={b} patch={patch} />
   if (b.type === 'database') return <DatabaseView b={b} patch={patch} />
   if (MEDIA.includes(b.type)) return <Media b={b} patch={patch} />
   return (

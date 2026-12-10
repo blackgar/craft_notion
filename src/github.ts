@@ -225,7 +225,7 @@ export async function syncNow() {
 export function startSync() {
   let timer: number | undefined
   onEdit(() => { clearTimeout(timer); timer = window.setTimeout(syncNow, 3000) })
-  setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 10000)
+  setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 5000)
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow() })
   window.addEventListener('focus', syncNow)
   window.addEventListener('online', syncNow)
@@ -257,6 +257,7 @@ export async function publish(page: Page): Promise<{ url: string; shareId: strin
   const sha = cur.ok ? ((await cur.json()).sha as string) : undefined
   // Comments stay private; attachments are copied next to the page.
   const blocks = page.blocks.map((b) => ({ ...b, comments: undefined }))
+  // (page comments are left out too: only the fields listed below are copied)
   for (const b of blocks) {
     if (!b.src?.startsWith('gh:')) continue
     const path = b.src.slice(3)

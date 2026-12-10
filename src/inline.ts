@@ -22,7 +22,8 @@ export function sanitize(html: string): string {
       const bg = el.style.backgroundColor
       for (const a of [...el.attributes]) el.removeAttribute(a.name)
       if (el.tagName === 'A') {
-        if (href && /^(https?:|mailto:)/i.test(href)) { el.setAttribute('href', href); el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer') }
+        if (href && /^#\/p\/[0-9a-f]+/.test(href)) el.setAttribute('href', href) // a mention of another page
+        else if (href && /^(https?:|mailto:)/i.test(href)) { el.setAttribute('href', href); el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener noreferrer') }
         else el.replaceWith(...el.childNodes)
       } else if (el.tagName === 'SPAN') {
         if (color) el.style.color = color

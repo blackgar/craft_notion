@@ -254,3 +254,37 @@ button.danger { color: var(--danger); }
 .row.drop-in { background: rgba(35,131,226,.22); }
 .row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* ---- More database views, columns, equations, page comments ---- */
+select.db-search { width: auto; max-width: 130px; color: inherit; }
+.db-list { display: flex; flex-direction: column; }
+.db-item { display: flex; justify-content: space-between; gap: 10px; padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 15px; }
+.db-item:hover { background: var(--hover); }
+.db-item b { font-weight: 500; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; color: var(--muted); }
+.db-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.db-gallery .db-new { grid-column: 1 / -1; }
+.card.big { margin: 0; padding: 0 0 8px; overflow: hidden; }
+.card.big > b, .card.big > .chips { padding: 0 10px; }
+.card.big .preview { height: 96px; background: var(--code); padding: 10px; font-size: 12px; color: var(--muted); overflow: hidden; white-space: pre-wrap; }
+.cal-head { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 6px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-left: 1px solid var(--line); border-top: 1px solid var(--line); }
+.cal-dow { font-size: 12px; color: var(--muted); text-align: center; padding: 4px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.cal-day { min-height: 92px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 3px; font-size: 13px; }
+.cal-day.off { background: var(--code); opacity: .5; }
+.cal-num { display: flex; justify-content: space-between; align-items: center; color: var(--muted); }
+.cal-num span { padding: 1px 6px; border-radius: 10px; }
+.cal-day.today .cal-num span { background: #eb5757; color: #fff; }
+.cal-num button { padding: 0 5px; font-size: 12px; opacity: 0; }
+.cal-day:hover .cal-num button { opacity: 1; }
+.cal-item { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; margin-top: 3px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-item:hover { background: var(--hover); }
+.cols { display: flex; gap: 24px; }
+.cols .cell { flex: 1; min-width: 0; outline: 0; line-height: 1.65; padding: 3px 2px; word-break: break-word; }
+.cell:empty::before { content: attr(data-placeholder); color: var(--muted); opacity: .6; }
+.equation { position: relative; text-align: center; padding: 14px 8px; border-radius: 6px; cursor: pointer; margin: 4px 0; overflow-x: auto; }
+.equation:hover { background: var(--hover); }
+.equation textarea { display: block; width: 100%; margin-top: 8px; min-height: 60px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: var(--bg); color: inherit; font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.comments.inline { position: static; width: auto; box-shadow: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 0 0 10px; margin-bottom: 14px; }
+.format-bar select { border: 0; background: none; color: inherit; font: inherit; font-size: 13px; max-width: 70px; cursor: pointer; }
+@media (max-width: 720px) { .cols { flex-direction: column; gap: 4px; } .cal-day { min-height: 64px; font-size: 11px; } }

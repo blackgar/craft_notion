@@ -18,10 +18,11 @@ export function App() {
   const hash = useHash()
   const shared = /^#\/s\/([^/]+)\/([^/]+)\/([0-9a-f]+)$/.exec(hash)
   if (shared) return <SharedPage owner={shared[1]} repo={shared[2]} shareId={shared[3]} />
-  return <Workspace pageId={/^#\/p\/([0-9a-f]+)$/.exec(hash)?.[1]} />
+  const m = /^#\/p\/([0-9a-f]+)(?:\?b=([0-9a-f]+))?$/.exec(hash)
+  return <Workspace pageId={m?.[1]} blockId={m?.[2]} />
 }
 
-function Workspace({ pageId }: { pageId?: string }) {
+function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
   const loaded = useStore((s) => s.loaded)
   const pages = useStore((s) => s.pages)
   const [panel, setPanel] = useState<'settings' | 'share' | 'search' | 'trash' | 'move' | null>(null)
@@ -106,7 +107,7 @@ function Workspace({ pageId }: { pageId?: string }) {
             </div>
           )}
         </header>
-        {page && <Editor key={page.id} page={page} />}
+        {page && <Editor key={page.id} page={page} focusBlock={blockId} />}
       </main>
       {panel === 'settings' && <Settings onClose={() => setPanel(null)} />}
       {panel === 'search' && <Search pages={pages} onClose={() => setPanel(null)} />}

@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react'
 export type BlockType =
   | 'text' | 'h1' | 'h2' | 'h3' | 'todo' | 'bullet' | 'number' | 'toggle' | 'quote' | 'callout' | 'code'
   | 'divider' | 'page' | 'image' | 'bookmark'
-  | 'h4' | 'table' | 'database' | 'video' | 'audio' | 'file' | 'embed' | 'toc' | 'link'
+  | 'h4' | 'table' | 'database' | 'video' | 'audio' | 'file' | 'embed' | 'toc' | 'link' | 'columns' | 'equation'
 
 export interface Comment { id: string; text: string; by: string; at: number }
 export interface DbOption { id: string; name: string; color: string }
@@ -13,7 +13,9 @@ export interface DbRow { id: string; title: string; values: Record<string, strin
 /** A small database kept inside its block: rows, their properties, and how they are shown. */
 export interface Database {
   title: string
-  view: 'table' | 'board'
+  view: 'table' | 'board' | 'list' | 'gallery' | 'calendar'
+  /** Shows only the rows whose property matches. */
+  filter?: { prop: string; value: string }
   props: DbProp[]
   rows: DbRow[]
   /** The select property whose options are the board's columns. */
@@ -40,6 +42,8 @@ export interface Block {
   /** Cells of a simple table, as inline HTML. */
   rows?: string[][]
   header?: boolean
+  /** TeX source of an equation block. */
+  tex?: string
   db?: Database
   comments?: Comment[]
   indent?: number
@@ -61,6 +65,8 @@ export interface Page {
   updatedAt: number
   deleted?: boolean
   shareId?: string
+  /** Comments on the page as a whole. */
+  comments?: Comment[]
   cover?: string
   favorite?: boolean
   locked?: boolean
@@ -104,11 +110,11 @@ export function normalizePage(p: Page): Page {
   return { ...p, removed: p.removed ?? {}, v: 2, blocks: p.blocks.map((b) => ({ ...b, text: esc(b.text) })) }
 }
 export const uid = () => crypto.randomUUID().replace(/-/g, '')
-export const newDatabase = (view: 'table' | 'board'): Database => ({
+export const newDatabase = (view: Database['view']): Database => ({
   title: '', view, groupBy: 'status', rows: [],
   props: [{ id: 'status', name: '상태', type: 'select', options: [
     { id: 'todo', name: '시작 전', color: 'gray' }, { id: 'doing', name: '진행 중', color: 'blue' }, { id: 'done', name: '완료', color: 'green' },
-  ] }],
+  ] }, ...(view === 'calendar' ? [{ id: 'date', name: '날짜', type: 'date' as const }] : [])],
 })
 export const newBlock = (type: BlockType = 'text', text = ''): Block => ({ id: uid(), type, text, updatedAt: Date.now() })
 
