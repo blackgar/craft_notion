@@ -28,6 +28,8 @@ export interface Page {
   updatedAt: number
   deleted?: boolean
   shareId?: string
+  /** The untouched welcome page made on a new device; never uploaded while a workspace already has pages. */
+  seed?: boolean
 }
 
 export interface Config {
@@ -90,7 +92,8 @@ export async function load() {
       newBlock('todo', '왼쪽 아래 설정에서 GitHub를 연결하기'),
       newBlock('todo', '다른 기기에서 같은 저장소를 연결해 동기화 확인하기'),
     ]
-    state = { ...state, pages: { [p.id]: p }, dirty: [p.id] }
+    p.seed = true
+    state = { ...state, pages: { [p.id]: p }, dirty: [] }
   }
   listeners.forEach((l) => l())
 }
@@ -113,7 +116,7 @@ export function createPage(parentId: string | null): string {
 export function updatePage(id: string, fn: (p: Page) => Page) {
   const cur = state.pages[id]
   if (!cur) return
-  touch(id, { ...state.pages, [id]: { ...fn(cur), updatedAt: Date.now() } })
+  touch(id, { ...state.pages, [id]: { ...fn(cur), seed: undefined, updatedAt: Date.now() } })
 }
 
 /** Moves a page and everything under it to the trash (kept in the file as `deleted`). */
@@ -123,7 +126,7 @@ export function deletePage(id: string) {
     for (const p of Object.values(state.pages)) if (p.parentId === ids[i] && !ids.includes(p.id)) ids.push(p.id)
   }
   const pages = { ...state.pages }
-  for (const pid of ids) pages[pid] = { ...pages[pid], deleted: true, updatedAt: Date.now() }
+  for (const pid of ids) pages[pid] = { ...pages[pid], seed: undefined, deleted: true, updatedAt: Date.now() }
   setState({ pages, dirty: [...new Set([...state.dirty, ...ids])] })
   editListeners.forEach((l) => l())
 }

@@ -4,6 +4,7 @@ const API = 'https://api.github.com'
 
 async function gh(token: string, path: string, init: RequestInit = {}) {
   return fetch(API + path, {
+    cache: 'no-store', // the browser would otherwise reuse GitHub's answers for a minute
     ...init,
     headers: {
       Accept: 'application/vnd.github+json',
@@ -52,7 +53,9 @@ export async function connect(token: string, repoInput: string): Promise<Config>
   const repo = b ?? a
   const info = await ensureRepo(token, owner, repo, true, owner === login)
   const cfg: Config = { token, login, owner, repo, branch: info.default_branch, publicRepo: `${repo}-public` }
-  setState({ cfg, shas: {}, dirty: Object.keys(getState().pages) })
+  treeEtag = ''
+  const mine = Object.values(getState().pages).filter((p) => !p.seed).map((p) => p.id)
+  setState({ cfg, shas: {}, dirty: mine })
   await syncNow()
   return cfg
 }
@@ -72,6 +75,8 @@ async function putFile(cfg: Config, owner: string, repo: string, branch: string 
 }
 
 let running = false
+let treeEtag = ''
+let lastRemote: Record<string, string> = {}
 let again = false
 
 export async function syncNow() {
@@ -82,14 +87,28 @@ export async function syncNow() {
   setState({ sync: { status: 'syncing', message: '동기화 중', at: Date.now() } })
   try {
     const base = `/repos/${cfg.owner}/${cfg.repo}`
-    const t = await gh(cfg.token, `${base}/git/trees/${cfg.branch}?recursive=1`)
-    const remote: Record<string, string> = {}
-    if (t.ok) {
+    // A 304 answer (nothing changed) doesn't count against GitHub's hourly request limit.
+    const t = await gh(cfg.token, `${base}/git/trees/${cfg.branch}?recursive=1`, treeEtag ? { headers: { 'If-None-Match': treeEtag } } : {})
+    let remote: Record<string, string> = {}
+    if (t.status === 304) remote = lastRemote
+    else if (t.ok) {
+      treeEtag = t.headers.get('etag') ?? ''
       for (const e of (await t.json()).tree as { path: string; sha: string; type: string }[]) {
         const m = /^pages\/([0-9a-f]+)\.json$/.exec(e.path)
         if (m && e.type === 'blob') remote[m[1]] = e.sha
       }
     } else if (t.status !== 404 && t.status !== 409) await fail(t, '목록 받기')
+    lastRemote = remote
+
+    // The welcome page of a new device: dropped when the workspace already has pages, uploaded when it is empty.
+    const seeds = Object.values(getState().pages).filter((p) => p.seed)
+    if (seeds.length) {
+      const s = getState()
+      const pages = { ...s.pages }
+      const hasRemote = Object.keys(remote).length > 0
+      for (const p of seeds) hasRemote ? delete pages[p.id] : (pages[p.id] = { ...p, seed: undefined })
+      setState({ pages, dirty: hasRemote ? s.dirty : [...new Set([...s.dirty, ...seeds.map((p) => p.id)])] })
+    }
 
     // Download what changed on GitHub.
     for (const [id, sha] of Object.entries(remote)) {
@@ -130,8 +149,9 @@ export async function syncNow() {
 export function startSync() {
   let timer: number | undefined
   onEdit(() => { clearTimeout(timer); timer = window.setTimeout(syncNow, 3000) })
-  setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 30000)
+  setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 10000)
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow() })
+  window.addEventListener('focus', syncNow)
   window.addEventListener('online', syncNow)
   syncNow()
 }

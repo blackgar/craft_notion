@@ -47,7 +47,7 @@ function Workspace({ pageId }: { pageId?: string }) {
         </div>
         <nav><Tree parentId={null} pages={pages} current={pageId} depth={0} /></nav>
         <div className="side-foot">
-          <SyncBadge />
+          <span />
           <button onClick={() => setPanel('settings')}>⚙ 설정</button>
         </div>
       </aside>
@@ -60,6 +60,7 @@ function Workspace({ pageId }: { pageId?: string }) {
               <span key={p.id}>{i > 0 && ' / '}<a href={`#/p/${p.id}`}>{p.title || '제목 없음'}</a></span>
             ))}
           </div>
+          <SyncBadge />
           {page && <button className="primary" onClick={() => setPanel('share')}>공유</button>}
         </header>
         {page && <Editor key={page.id} page={page} />}
