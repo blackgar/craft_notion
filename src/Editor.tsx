@@ -2,7 +2,7 @@ import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState 
 import { Columns, Comments, DatabaseView, Equation, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
 import { storeFile } from './github'
 import { plain, sanitize } from './inline'
-import { Block, BlockType, Page, createPage, esc, newBlock, newDatabase, redo, uid, undo, updatePage, useStore } from './store'
+import { Block, BlockType, Page, createPage, esc, newBlock, newDatabase, redo, toast, uid, undo, updatePage, useStore } from './store'
 
 export const TYPES: { type: BlockType; label: string; hint: string; icon: string; variant?: string }[] = [
   { type: 'text', label: '텍스트', hint: '', icon: 'T' },
@@ -230,7 +230,7 @@ type Menu =
 export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }) {
   const els = useRef(new Map<string, HTMLDivElement>())
   const root = useRef<HTMLDivElement | null>(null)
-  const titleEl = useRef<HTMLInputElement | null>(null)
+  const titleEl = useRef<HTMLTextAreaElement | null>(null)
   const focusNext = useRef<{ id: string; offset: number } | null>(null)
   const [menu, setMenu] = useState<Menu>(null)
   const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null)
@@ -252,6 +252,11 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
 
   // A new page opens with the caret in its title (after the previous page's block lets go of focus).
   useEffect(() => { if (!page.title) setTimeout(() => titleEl.current?.focus(), 0) }, [])
+  // The title grows to as many lines as it needs.
+  useLayoutEffect(() => {
+    const el = titleEl.current
+    if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` }
+  }, [page.title, page.wide])
   // Opened from a block link: bring that block into view and mark it.
   useEffect(() => {
     if (!focusBlock) return
@@ -309,7 +314,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
       try {
         if (f.type.startsWith('image/')) made.push({ ...newBlock('image'), src: await shrinkImage(f) })
         else made.push({ ...newBlock(f.type.startsWith('video/') ? 'video' : f.type.startsWith('audio/') ? 'audio' : 'file'), ...(await storeFile(f)) })
-      } catch (err) { console.warn(err) } // too large or unreadable: skipped
+      } catch (err) { toast(`${f.name}: ${err instanceof Error ? err.message : '추가하지 못했어요'}`) }
     }
     if (made.length) change((bs) => { const i = afterId ? bs.findIndex((x) => x.id === afterId) : bs.length - 1; return [...bs.slice(0, i + 1), ...made, ...bs.slice(i + 1)] })
   }
@@ -816,13 +821,14 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
           </div>
         )}
       </div>
-      <input
+      <textarea
         className="title"
+        rows={1}
         ref={titleEl}
         value={page.title}
         readOnly={locked}
         placeholder="새 페이지"
-        onChange={(e) => updatePage(page.id, (p) => ({ ...p, title: e.target.value }), 'title')}
+        onChange={(e) => updatePage(page.id, (p) => ({ ...p, title: e.target.value.replace(/\n/g, ' ') }), 'title')}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault()
@@ -837,6 +843,8 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
       {locked ? <ReadOnlyBlocks blocks={blocks} /> : blocks.map((b, i) => {
         if (hidden.has(i)) return null
         const targets = sel.includes(b.id) ? sel : [b.id]
+        // Menus open upwards when the block is near the bottom of the window.
+        const up = menu && 'id' in menu && menu.id === b.id && (root.current?.querySelector(`[data-block="${b.id}"]`)?.getBoundingClientRect().bottom ?? 0) > innerHeight - 330 ? ' up' : ''
         const dropClass = drag?.over === b.id && drag.id !== b.id ? (drag.after ? ' drop-after' : ' drop-before') : ''
         return (
           <div
@@ -877,7 +885,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
               }
             />
             {menu?.kind === 'slash' && menu.id === b.id && slashItems.length > 0 && (
-              <div className="menu">
+              <div className={`menu${up}`}>
                 <div className="menu-label">기본 블록</div>
                 {slashItems.map((t, k) => (
                   <button key={t.label} className={k === menu.index ? 'on' : ''} onMouseEnter={() => { if (k !== menu.index) setMenu({ ...menu, index: k }) }} onMouseDown={(e) => { e.preventDefault(); applyType(b, t.type, '', t.variant) }}>
@@ -888,7 +896,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
               </div>
             )}
             {menu?.kind === 'mention' && menu.id === b.id && mentionItems.length > 0 && (
-              <div className="menu">
+              <div className={`menu${up}`}>
                 <div className="menu-label">멘션</div>
                 {mentionItems.map((t, k) => (
                   <button key={t.html} className={k === menu.index ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); insertMention(b, t.html) }}><span>{t.label}</span></button>
@@ -903,13 +911,13 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
               </>
             )}
             {menu?.kind === 'block' && menu.id === b.id && (
-              <div className="menu block-menu">
+              <div className={`menu block-menu${up}`}>
                 {!menu.sub && (
                   <>
                     {!VOID.includes(b.type) && <button onClick={() => setMenu({ ...menu, sub: 'turn' })}><span>⇄ 전환</span><small>›</small></button>}
                     {!VOID.includes(b.type) && <button onClick={() => setMenu({ ...menu, sub: 'color' })}><span>🎨 색</span><small>›</small></button>}
                     <button onClick={() => { setCommenting(b.id); setMenu(null); setSel([]) }}><span>💬 댓글</span><small>⌘⇧M</small></button>
-                    <button onClick={() => { navigator.clipboard.writeText(`${location.origin}${location.pathname}#/p/${page.id}?b=${b.id}`); setMenu(null) }}><span>🔗 블록 링크 복사</span></button>
+                    <button onClick={() => { navigator.clipboard.writeText(`${location.origin}${location.pathname}#/p/${page.id}?b=${b.id}`); toast('블록 링크를 복사했어요'); setMenu(null) }}><span>🔗 블록 링크 복사</span></button>
                     <button onClick={() => { targets.length > 1 ? duplicateMany(targets) : duplicate(b); setMenu(null) }}><span>⧉ 복제</span><small>⌘D</small></button>
                     <button onClick={() => { nudge(b, -1); setMenu(null) }}><span>↑ 위로 옮기기</span><small>⌘⇧↑</small></button>
                     <button onClick={() => { nudge(b, 1); setMenu(null) }}><span>↓ 아래로 옮기기</span><small>⌘⇧↓</small></button>

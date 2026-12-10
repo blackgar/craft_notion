@@ -103,6 +103,9 @@ export interface State {
   sync: SyncState
 }
 
+/** Shows a short message at the bottom of the screen, optionally with a way to take the action back. */
+export const toast = (text: string, undo?: () => void) => window.dispatchEvent(new CustomEvent('toast', { detail: { text, undo } }))
+
 const KEY = 'workspace-v1'
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 export function normalizePage(p: Page): Page {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, invite, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
-import { Page, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, updatePage, useStore } from './store'
+import { Page, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, toast, updatePage, useStore } from './store'
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -25,9 +25,11 @@ export function App() {
 function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
   const loaded = useStore((s) => s.loaded)
   const pages = useStore((s) => s.pages)
-  const [panel, setPanel] = useState<'settings' | 'share' | 'search' | 'trash' | 'move' | null>(null)
+  const [panel, setPanel] = useState<'settings' | 'share' | 'search' | 'trash' | 'move' | 'help' | null>(null)
   const [more, setMore] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
+  const [navHidden, setNavHidden] = useState(() => localStorage.getItem('nav-hidden') === '1')
+  useEffect(() => localStorage.setItem('nav-hidden', navHidden ? '1' : '0'), [navHidden])
   const page = pageId && pages[pageId] && !pages[pageId].deleted ? pages[pageId] : undefined
 
   useEffect(() => {
@@ -36,10 +38,14 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
     location.hash = `#/p/${first ? first.id : createPage(null)}`
   }, [loaded, page, pages])
   useEffect(() => { setNavOpen(false); setMore(false) }, [pageId])
+  useEffect(() => { document.title = page ? `${page.title || '새 페이지'} · Blocknotes` : 'Blocknotes' }, [page?.title])
+  /** To the trash, with a way back. */
+  const trash = (p: Page) => { deletePage(p.id); toast(`'${p.title || '새 페이지'}'을(를) 휴지통으로 옮겼어요`, () => { restorePage(p.id); location.hash = `#/p/${p.id}` }) }
   // ⌘K / Ctrl+K opens search (the editor takes it first when text is selected, to make a link).
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPanel('search') }
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') { e.preventDefault(); setNavHidden((v) => !v) }
       if (e.key === 'Escape') { setPanel(null); setMore(false) }
     }
     window.addEventListener('keydown', f)
@@ -51,11 +57,14 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
   for (let p = page; p; p = p.parentId ? pages[p.parentId] : undefined) trail.unshift(p)
 
   return (
-    <div className={`app${navOpen ? ' nav-open' : ''}`}>
+    <div className={`app${navOpen ? ' nav-open' : ''}${navHidden ? ' nav-hidden' : ''}`}>
       <aside className="sidebar">
         <div className="side-head">
           <strong>내 워크스페이스</strong>
-          <button title="새 페이지" onClick={() => (location.hash = `#/p/${createPage(null)}`)}>＋</button>
+          <span>
+            <button className="collapse" title="사이드바 접기 ⌘\" aria-label="사이드바 접기" onClick={() => setNavHidden(true)}>«</button>
+            <button title="새 페이지" onClick={() => (location.hash = `#/p/${createPage(null)}`)}>＋</button>
+          </span>
         </div>
         <button className="side-btn" onClick={() => setPanel('search')}>🔍 검색 <small>⌘K</small></button>
         <nav>
@@ -70,18 +79,18 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
             </>
           )}
           <div className="side-label">개인 페이지</div>
-          <Tree parentId={null} pages={pages} current={pageId} depth={0} />
+          <Tree parentId={null} pages={pages} current={pageId} depth={0} onTrash={trash} />
         </nav>
         <button className="side-btn" onClick={() => setPanel('trash')}>🗑 휴지통</button>
         <div className="side-foot">
-          <span />
+          <button onClick={() => setPanel('help')}>⌨ 단축키</button>
           <button onClick={() => setPanel('settings')}>⚙ 설정</button>
         </div>
       </aside>
       <div className="scrim" onClick={() => setNavOpen(false)} />
       <main>
         <header className="topbar">
-          <button className="nav-toggle" aria-label="메뉴" onClick={() => setNavOpen(true)}>☰</button>
+          <button className="nav-toggle" aria-label="사이드바 열기" onClick={() => (innerWidth <= 720 ? setNavOpen(true) : setNavHidden(false))}>☰</button>
           <div className="crumbs">
             {trail.map((p, i) => (
               <span key={p.id}>{i > 0 && ' / '}<a href={`#/p/${p.id}`}>{p.icon} {p.title || '새 페이지'}</a></span>
@@ -95,13 +104,14 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
               <button aria-label="페이지 메뉴" onClick={() => setMore(!more)}>⋯</button>
               {more && (
                 <div className="menu right" onClick={() => setMore(false)}>
-                  <button onClick={() => navigator.clipboard.writeText(location.href)}><span>🔗 링크 복사</span></button>
+                  <button onClick={() => { navigator.clipboard.writeText(location.href); toast('링크를 복사했어요') }}><span>🔗 링크 복사</span></button>
                   <button onClick={() => { const id = duplicatePage(page.id); if (id) location.hash = `#/p/${id}` }}><span>⧉ 복제</span></button>
                   <button onClick={() => navigator.clipboard.writeText([page.title, ...page.blocks.map((x) => x.text.replace(/<[^>]+>/g, ''))].join('\n'))}><span>⎘ 페이지 내용 복사</span></button>
                   <button onClick={() => setPanel('move')}><span>↪ 옮기기</span></button>
                   <button onClick={() => updatePage(page.id, (p) => ({ ...p, wide: !p.wide }))}><span>↔ 전체 너비</span><small>{page.wide ? '켜짐' : '꺼짐'}</small></button>
                   <button onClick={() => updatePage(page.id, (p) => ({ ...p, locked: !p.locked }))}><span>🔒 페이지 잠금</span><small>{page.locked ? '켜짐' : '꺼짐'}</small></button>
-                  <button className="danger" onClick={() => deletePage(page.id)}><span>🗑 휴지통으로 이동</span></button>
+                  <button className="danger" onClick={() => trash(page)}><span>🗑 휴지통으로 이동</span></button>
+                  <div className="menu-label">글자 수 {page.blocks.reduce((n, x) => n + x.text.replace(/<[^>]+>/g, '').length, 0).toLocaleString()} · 마지막 수정 {new Date(page.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
                 </div>
               )}
             </div>
@@ -110,6 +120,8 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
         {page && <Editor key={page.id} page={page} focusBlock={blockId} />}
       </main>
       {panel === 'settings' && <Settings onClose={() => setPanel(null)} />}
+      {panel === 'help' && <Help onClose={() => setPanel(null)} />}
+      <Toasts />
       {panel === 'search' && <Search pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'trash' && <Trash pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'move' && page && <Move page={page} pages={pages} onClose={() => setPanel(null)} />}
@@ -121,7 +133,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
 /** The page being dragged in the sidebar. */
 let draggedPage = ''
 
-function Tree(props: { parentId: string | null; pages: Record<string, Page>; current?: string; depth: number }) {
+function Tree(props: { parentId: string | null; pages: Record<string, Page>; current?: string; depth: number; onTrash: (p: Page) => void }) {
   const { pages, current, depth } = props
   const [closed, setClosed] = useState<Record<string, boolean>>({})
   const [over, setOver] = useState<{ id: string; zone: 'before' | 'in' | 'after' } | null>(null)
@@ -166,9 +178,9 @@ function Tree(props: { parentId: string | null; pages: Record<string, Page>; cur
                   location.hash = `#/p/${id}`
                 }}
               >＋</button>
-              <button className="hover" title="삭제" onClick={() => { if (confirm(`'${p.title || '제목 없음'}' 페이지를 삭제할까요?`)) deletePage(p.id) }}>🗑</button>
+              <button className="hover" title="휴지통으로 이동" onClick={() => props.onTrash(p)}>🗑</button>
             </div>
-            {kids && !closed[p.id] && <Tree parentId={p.id} pages={pages} current={current} depth={depth + 1} />}
+            {kids && !closed[p.id] && <Tree parentId={p.id} pages={pages} current={current} depth={depth + 1} onTrash={props.onTrash} />}
           </div>
         )
       })}
@@ -242,6 +254,49 @@ function SyncBadge() {
   if (!cfg) return <span className="badge">이 기기에만 저장됨</span>
   const text = sync.status === 'error' ? `오류: ${sync.message}` : sync.status === 'syncing' ? '동기화 중…' : dirty ? `올릴 변경 ${dirty}개` : '동기화됨'
   return <button className={`badge ${sync.status}`} title={`${cfg.owner}/${cfg.repo}`} onClick={() => syncNow()}>{text}</button>
+}
+
+function Toasts() {
+  const [list, setList] = useState<{ id: number; text: string; undo?: () => void }[]>([])
+  useEffect(() => {
+    const f = (e: Event) => {
+      const t = { id: Date.now() + Math.random(), ...(e as CustomEvent).detail }
+      setList((l) => [...l.slice(-2), t])
+      setTimeout(() => setList((l) => l.filter((x) => x.id !== t.id)), 5000)
+    }
+    window.addEventListener('toast', f)
+    return () => window.removeEventListener('toast', f)
+  }, [])
+  return (
+    <div className="toasts" role="status">
+      {list.map((t) => (
+        <div key={t.id} className="toast">
+          {t.text}
+          {t.undo && <button onClick={() => { t.undo!(); setList((l) => l.filter((x) => x.id !== t.id)) }}>되돌리기</button>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const KEYS: [string, [string, string][]][] = [
+  ['기본', [['⌘Z / ⌘⇧Z', '실행 취소 / 다시 실행'], ['⌘K', '검색 (글자 선택 중에는 링크)'], ['⌘\\', '사이드바 접기·펴기'], ['⌘A', '블록 글자 선택, 한 번 더 누르면 전체 블록'], ['Esc', '현재 블록 선택']]],
+  ['블록 만들기', [['/', '블록 종류 메뉴'], ['@', '페이지 멘션, 오늘 날짜'], ['# ## ### ####', '제목 1~4'], ['- 또는 *', '글머리 기호 목록'], ['1.', '번호 목록'], ['[]', '할 일'], ['>', '토글'], ['"', '인용'], ['```', '코드'], ['---', '구분선']]],
+  ['서식', [['⌘B / ⌘I / ⌘U', '굵게 / 기울임 / 밑줄'], ['⌘⇧S', '취소선'], ['⌘E', '코드'], ['**글** *글* ~~글~~ `글`', '입력하면서 서식 적용']]],
+  ['블록 다루기', [['Tab / ⇧Tab', '들여쓰기 / 내어쓰기'], ['⌘D', '복제'], ['⌘⇧↑ / ⌘⇧↓', '위 / 아래로 옮기기'], ['⌘⇧M', '댓글'], ['⌘⌥0~8', '텍스트, 제목 1~3, 할 일, 글머리, 번호, 토글, 코드로 바꾸기'], ['⇧↑ / ⇧↓', '블록 단위로 선택 넓히기'], ['Backspace / Delete', '선택한 블록 삭제']]],
+]
+function Help({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="단축키" onClose={onClose}>
+      <p className="muted">Windows에서는 ⌘ 대신 Ctrl, ⌥ 대신 Alt를 눌러요.</p>
+      {KEYS.map(([group, rows]) => (
+        <div key={group}>
+          <h3>{group}</h3>
+          {rows.map(([k, what]) => <div key={k} className="key-row"><kbd>{k}</kbd><span>{what}</span></div>)}
+        </div>
+      ))}
+    </Modal>
+  )
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
