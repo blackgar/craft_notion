@@ -167,10 +167,63 @@ export function createPage(parentId: string | null): string {
   return p.id
 }
 
-export function updatePage(id: string, fn: (p: Page) => Page) {
+/** Earlier and undone versions of each page, for this session only. */
+type History = { undo: Page[]; redo: Page[]; tag: string; at: number; start: number }
+const history = new Map<string, History>()
+
+/** `tag` groups a burst of the same kind of edit (typing in one block) into a single undo step. */
+export function updatePage(id: string, fn: (p: Page) => Page, tag = '') {
   const cur = state.pages[id]
   if (!cur) return
+  const h = history.get(id) ?? { undo: [], redo: [], tag: '', at: 0, start: 0 }
+  const now = Date.now()
+  if (!(tag && tag === h.tag && now - h.at < 1000 && now - h.start < 4000)) {
+    h.undo.push(cur)
+    if (h.undo.length > 300) h.undo.shift()
+    h.start = now
+  }
+  h.redo = []
+  h.tag = tag
+  h.at = now
+  history.set(id, h)
   touch(id, { ...state.pages, [id]: { ...fn(cur), seed: undefined, updatedAt: Date.now() } })
+}
+
+function travel(id: string, from: 'undo' | 'redo') {
+  const h = history.get(id)
+  const cur = state.pages[id]
+  const snap = h?.[from].pop()
+  if (!h || !cur || !snap) return false
+  h[from === 'undo' ? 'redo' : 'undo'].push(cur)
+  h.tag = ''
+  // Stamped as new edits, so the restored version also wins when merging with another device.
+  const now = Date.now()
+  const removed = { ...cur.removed }
+  const kept = new Set(snap.blocks.map((b) => b.id))
+  for (const b of cur.blocks) if (!kept.has(b.id)) removed[b.id] = now
+  for (const b of snap.blocks) delete removed[b.id]
+  const page: Page = {
+    ...snap, parentId: cur.parentId, order: cur.order, deleted: cur.deleted, shareId: cur.shareId, favorite: cur.favorite,
+    seed: undefined, removed, updatedAt: now, blocks: snap.blocks.map((b) => ({ ...b, updatedAt: now })),
+  }
+  touch(id, { ...state.pages, [id]: page })
+  return true
+}
+export const undo = (id: string) => travel(id, 'undo')
+export const redo = (id: string) => travel(id, 'redo')
+
+/** Puts a page under another parent, before or after a sibling (or last when no sibling is given). */
+export function movePage(id: string, parentId: string | null, near?: { id: string; after: boolean }) {
+  for (let p: string | null = parentId; p; p = state.pages[p]?.parentId ?? null) if (p === id) return // not under itself
+  const sibs = childrenOf(state.pages, parentId).filter((p) => p.id !== id)
+  let order = (sibs[sibs.length - 1]?.order ?? Date.now()) + 1000
+  const i = near ? sibs.findIndex((p) => p.id === near.id) : -1
+  if (near && i >= 0) {
+    const a = near.after ? sibs[i] : sibs[i - 1]
+    const z = near.after ? sibs[i + 1] : sibs[i]
+    order = a && z ? ((a.order ?? 0) + (z.order ?? 0)) / 2 : a ? (a.order ?? 0) + 1000 : (z.order ?? 0) - 1000
+  }
+  updatePage(id, (p) => ({ ...p, parentId, order }))
 }
 
 /** Moves a page and everything under it to the trash (kept in the file as `deleted`). */

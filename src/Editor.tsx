@@ -1,7 +1,8 @@
 import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Comments, DatabaseView, Media, PageLink, Table, Toc } from './Blocks'
+import { Comments, DatabaseView, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
+import { storeFile } from './github'
 import { plain, sanitize } from './inline'
-import { Block, BlockType, Page, createPage, esc, newBlock, newDatabase, uid, updatePage, useStore } from './store'
+import { Block, BlockType, Page, createPage, esc, newBlock, newDatabase, redo, uid, undo, updatePage, useStore } from './store'
 
 export const TYPES: { type: BlockType; label: string; hint: string; icon: string; variant?: string }[] = [
   { type: 'text', label: '텍스트', hint: '', icon: 'T' },
@@ -58,6 +59,66 @@ function caretOffset(el: HTMLElement) {
   pre.selectNodeContents(el)
   pre.setEnd(r.startContainer, r.startOffset)
   return pre.toString().length
+}
+
+/** Offset of the end of the selection, in characters from the start of the block. */
+function caretEnd(el: HTMLElement) {
+  const s = getSelection()
+  if (!s || !s.rangeCount) return 0
+  const r = s.getRangeAt(0)
+  const pre = r.cloneRange()
+  pre.selectNodeContents(el)
+  pre.setEnd(r.endContainer, r.endOffset)
+  return pre.toString().length
+}
+
+/** Turns **bold**, *italic*, ~~strike~~ and `code` into formatting as the closing mark is typed. */
+function inlineMarkdown() {
+  const s = getSelection()
+  const n = s?.anchorNode
+  if (!s || !s.isCollapsed || !n || n.nodeType !== Node.TEXT_NODE || n.parentElement?.closest('code')) return
+  const before = (n as Text).data.slice(0, s.anchorOffset)
+  const rules: [RegExp, string, string][] = [
+    [/\*\*([^*]+)\*\*$/, 'b', 'bold'], [/~~([^~]+)~~$/, 's', 'strikeThrough'], [/`([^`]+)`$/, 'code', ''],
+    [/(?<![*\w])\*([^*\s][^*]*)\*$/, 'i', 'italic'], [/(?<![_\w])_([^_\s][^_]*)_$/, 'i', 'italic'],
+  ]
+  for (const [re, tag, cmd] of rules) {
+    const m = re.exec(before)
+    if (!m) continue
+    const r = document.createRange()
+    r.setStart(n, m.index)
+    r.setEnd(n, s.anchorOffset)
+    r.deleteContents()
+    const el = document.createElement(tag)
+    el.textContent = m[1]
+    r.insertNode(el)
+    const after = document.createRange()
+    if (cmd) {
+      after.selectNodeContents(el)
+      after.collapse(false)
+      s.removeAllRanges()
+      s.addRange(after)
+      document.execCommand('styleWithCSS', false, 'false')
+      if (document.queryCommandState(cmd)) document.execCommand(cmd) // what is typed next is plain again
+    } else {
+      const gap = document.createTextNode(' ')
+      el.after(gap)
+      after.setStart(gap, 1)
+      after.collapse(true)
+      s.removeAllRanges()
+      s.addRange(after)
+    }
+    return
+  }
+}
+
+/** A pasted line becomes the block its Markdown mark asks for. */
+function lineBlock(line: string): Block {
+  const todo = /^\s*[-*]?\s*\[( |x|X)?\]\s+(.*)$/.exec(line)
+  if (todo) return { ...newBlock('todo', esc(todo[2])), checked: /x/i.test(todo[1] ?? '') }
+  const marks: [RegExp, BlockType][] = [[/^#### /, 'h4'], [/^### /, 'h3'], [/^## /, 'h2'], [/^# /, 'h1'], [/^\s*[-*•] /, 'bullet'], [/^\s*\d+[.)] /, 'number'], [/^> /, 'quote']]
+  for (const [re, type] of marks) if (re.test(line)) return newBlock(type, esc(line.replace(re, '')))
+  return /^(---|\*\*\*)\s*$/.test(line) ? newBlock('divider') : newBlock('text', esc(line))
 }
 
 function placeCaret(el: HTMLElement, offset: number) {
@@ -171,6 +232,7 @@ export function Editor({ page }: { page: Page }) {
   const [sel, setSel] = useState<string[]>([])
   const [commenting, setCommenting] = useState<string | null>(null)
   const [link, setLink] = useState<{ range: Range; url: string } | null>(null)
+  const [rect, setRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const dragged = useRef(false)
   const pages = useStore((s) => s.pages)
   const author = useStore((s) => s.cfg?.login) ?? '나'
@@ -203,13 +265,34 @@ export function Editor({ page }: { page: Page }) {
     return () => document.removeEventListener('selectionchange', f)
   }, [])
 
-  const change = (fn: (blocks: Block[], removed: Record<string, number>) => Block[]) =>
+  const change = (fn: (blocks: Block[], removed: Record<string, number>) => Block[], tag = '') =>
     updatePage(page.id, (p) => {
       const removed = { ...p.removed }
       return { ...p, blocks: fn(p.blocks, removed), removed }
-    })
-  const patch = (id: string, part: Partial<Block>) =>
-    change((bs) => bs.map((b) => (b.id === id ? { ...b, ...part, updatedAt: Date.now() } : b)))
+    }, tag)
+  const patch = (id: string, part: Partial<Block>, tag = '') =>
+    change((bs) => bs.map((b) => (b.id === id ? { ...b, ...part, updatedAt: Date.now() } : b)), tag)
+  /** Undo or redo for the whole page. The focused block lets go first so its text can be replaced, then gets the caret back. */
+  const timeTravel = (forward: boolean) => {
+    const a = document.activeElement as HTMLElement | null
+    const id = a?.dataset?.id
+    const offset = id && a ? caretOffset(a) : 0
+    if (a && a !== document.body) a.blur()
+    if (!(forward ? redo : undo)(page.id)) { if (id && a) placeCaret(a, offset); return }
+    setSel([])
+    setMenu(null)
+    if (id) focusNext.current = { id, offset }
+  }
+  const addFiles = async (files: File[], afterId?: string) => {
+    const made: Block[] = []
+    for (const f of files) {
+      try {
+        if (f.type.startsWith('image/')) made.push({ ...newBlock('image'), src: await shrinkImage(f) })
+        else made.push({ ...newBlock(f.type.startsWith('video/') ? 'video' : f.type.startsWith('audio/') ? 'audio' : 'file'), ...(await storeFile(f)) })
+      } catch (err) { console.warn(err) } // too large or unreadable: skipped
+    }
+    if (made.length) change((bs) => { const i = afterId ? bs.findIndex((x) => x.id === afterId) : bs.length - 1; return [...bs.slice(0, i + 1), ...made, ...bs.slice(i + 1)] })
+  }
   const setDom = (id: string, html: string) => { const el = els.current.get(id); if (el) el.innerHTML = html }
   const remove = (b: Block) => change((bs, removed) => {
     const i = bs.findIndex((x) => x.id === b.id)
@@ -253,9 +336,15 @@ export function Editor({ page }: { page: Page }) {
     const key = (e: WindowEventMap['keydown']) => {
       const { sel, blocks, locked } = live.current
       const t = e.target as HTMLElement
-      if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || document.querySelector('.overlay')) return
       const mod = e.metaKey || e.ctrlKey
       const k = e.key.toLowerCase()
+      // Undo and redo cover the whole page; small boxes (comment, link, search, address) keep the browser's own.
+      if (mod && (k === 'z' || k === 'y') && !e.altKey && !t.closest('.comments, .format-bar, .embed-form, .menu, .modal:not(.row-modal)')) {
+        e.preventDefault()
+        if (!locked) timeTravel(k === 'y' || e.shiftKey)
+        return
+      }
+      if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || document.querySelector('.overlay')) return
       if (mod && k === 'a') { e.preventDefault(); return selectAll() }
       if (!sel.length) return
       if (e.key === 'Escape') return setSel([])
@@ -268,6 +357,11 @@ export function Editor({ page }: { page: Page }) {
         return
       }
       if (locked) return
+      if (e.key === 'Tab') {
+        e.preventDefault()
+        const d = e.shiftKey ? -1 : 1
+        return change((bs) => bs.map((x) => (sel.includes(x.id) ? { ...x, indent: Math.max(0, Math.min(6, (x.indent ?? 0) + d)), updatedAt: Date.now() } : x)))
+      }
       if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); removeMany(sel); setSel([]) }
       else if (mod && k === 'd') { e.preventDefault(); duplicateMany(sel) }
       else if (e.key === 'Enter') { e.preventDefault(); const el = els.current.get(sel[0]); setSel([]); el?.focus() }
@@ -281,10 +375,18 @@ export function Editor({ page }: { page: Page }) {
       e.preventDefault()
       if (e.type === 'cut' && !locked) { removeMany(sel); setSel([]) }
     }
+    // Undo chosen from the browser's Edit menu or a phone's shake gesture.
+    const before = (e: InputEvent) => {
+      if ((e.inputType !== 'historyUndo' && e.inputType !== 'historyRedo') || !root.current?.contains(e.target as Node)) return
+      if ((e.target as HTMLElement).closest?.('.comments, .format-bar, .embed-form, .menu')) return
+      e.preventDefault()
+      timeTravel(e.inputType === 'historyRedo')
+    }
+    document.addEventListener('beforeinput', before)
     window.addEventListener('keydown', key)
     document.addEventListener('copy', copy)
     document.addEventListener('cut', copy)
-    return () => { window.removeEventListener('keydown', key); document.removeEventListener('copy', copy); document.removeEventListener('cut', copy) }
+    return () => { document.removeEventListener('beforeinput', before); window.removeEventListener('keydown', key); document.removeEventListener('copy', copy); document.removeEventListener('cut', copy) }
   }, [])
 
   const onRootDown = (e: React.MouseEvent) => {
@@ -305,15 +407,32 @@ export function Editor({ page }: { page: Page }) {
       return
     }
     if (sel.length) setSel([])
-    if (row || t.closest('.page-head, .title, input, button, a')) return
-    // Dragging in the empty margin selects the blocks it passes.
+    if (e.button !== 0 || t.closest('.page-head, .title, input, textarea, select, button, a, .tbl-box, .db, .embed-form, audio, video, iframe')) return
+    const startRow = row?.dataset.block
+    const x0 = e.clientX
     const y0 = e.clientY
     dragged.current = false
+    let cross = false
     const moved = (m: MouseEvent) => {
+      if (startRow) {
+        // A text selection that leaves its block turns into a selection of whole blocks.
+        const to = ((document.elementFromPoint(m.clientX, m.clientY) as HTMLElement | null)?.closest('.row-wrap') as HTMLElement | null)?.dataset.block
+        if (!cross && (!to || to === startRow)) return
+        cross = true
+        if (!to) return
+        const bs = live.current.blocks
+        const a = bs.findIndex((x) => x.id === startRow)
+        const z = bs.findIndex((x) => x.id === to)
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        getSelection()?.removeAllRanges()
+        return setSel(bs.slice(Math.min(a, z), Math.max(a, z) + 1).map((x) => x.id))
+      }
+      // Dragging in the empty margin draws a box and selects the blocks it touches.
       if (!dragged.current && Math.abs(m.clientY - y0) < 6) return
       dragged.current = true
       const top = Math.min(y0, m.clientY)
       const bottom = Math.max(y0, m.clientY)
+      setRect({ x: Math.min(x0, m.clientX), y: top, w: Math.abs(m.clientX - x0), h: bottom - top })
       const ids: string[] = []
       root.current?.querySelectorAll<HTMLElement>('.row-wrap').forEach((el) => {
         const r = el.getBoundingClientRect()
@@ -322,18 +441,21 @@ export function Editor({ page }: { page: Page }) {
       getSelection()?.removeAllRanges()
       setSel(ids)
     }
-    const up = () => { window.removeEventListener('mousemove', moved); window.removeEventListener('mouseup', up) }
+    const up = () => { window.removeEventListener('mousemove', moved); window.removeEventListener('mouseup', up); setRect(null) }
     window.addEventListener('mousemove', moved)
     window.addEventListener('mouseup', up)
   }
 
   /** Moves a block and its children to just before or after another block. */
-  const move = (id: string, targetId: string, after: boolean) => change((bs) => {
-    const i = bs.findIndex((x) => x.id === id)
-    const end = subtreeEnd(bs, i)
-    const moving = bs.slice(i, end)
-    if (moving.some((x) => x.id === targetId)) return bs
-    const rest = [...bs.slice(0, i), ...bs.slice(end)]
+  const move = (id: string | string[], targetId: string, after: boolean) => change((bs) => {
+    const ids = new Set<string>()
+    for (const one of Array.isArray(id) ? id : [id]) {
+      const i = bs.findIndex((x) => x.id === one)
+      if (i >= 0) for (let j = i; j < subtreeEnd(bs, i); j++) ids.add(bs[j].id)
+    }
+    if (ids.has(targetId)) return bs
+    const moving = bs.filter((x) => ids.has(x.id))
+    const rest = bs.filter((x) => !ids.has(x.id))
     let t = rest.findIndex((x) => x.id === targetId)
     if (t < 0) return bs
     if (after) t = subtreeEnd(rest, t)
@@ -379,7 +501,8 @@ export function Editor({ page }: { page: Page }) {
       const hit = SHORTCUTS.find(([p]) => (p.endsWith(' ') ? text.startsWith(p) && !plain(b.text).startsWith(p) : text === p))
       if (hit) return applyType(b, hit[1], esc(text.slice(hit[0].length)))
     }
-    patch(b.id, { text: sanitize(el.innerHTML) })
+    if (b.type !== 'code') inlineMarkdown()
+    patch(b.id, { text: sanitize(el.innerHTML) }, `type${b.id}`)
     setMenu(b.type === 'text' && text.startsWith('/') ? { kind: 'slash', id: b.id, query: text.slice(1).toLowerCase(), index: 0 } : null)
   }
   /** Saves a block's DOM after a formatting command changed it. */
@@ -424,6 +547,8 @@ export function Editor({ page }: { page: Page }) {
     syncFromDom()
   }
 
+  // Keeps the highlighted menu item in view while moving with the arrow keys.
+  useEffect(() => { root.current?.querySelector('.menu button.on')?.scrollIntoView({ block: 'nearest' }) }, [menu?.kind === 'slash' ? menu.index : -1])
   const slashItems = menu?.kind === 'slash' ? TYPES.filter((t) => (t.label + t.type + t.hint + (t.variant ?? '')).toLowerCase().includes(menu.query)) : []
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>, b: Block, i: number) {
@@ -435,6 +560,18 @@ export function Editor({ page }: { page: Page }) {
     const mod = e.metaKey || e.ctrlKey
     const key = e.key.toLowerCase()
 
+    if (e.key === 'Escape' && menu?.kind !== 'slash') { el.blur(); getSelection()?.removeAllRanges(); return setSel([b.id]) }
+    // ⌘⌥0–8 (Ctrl+Alt on Windows) change the block's type.
+    const quick: BlockType[] = ['text', 'h1', 'h2', 'h3', 'todo', 'bullet', 'number', 'toggle', 'code']
+    if (mod && e.altKey && /^Digit[0-8]$/.test(e.code)) { e.preventDefault(); return patch(b.id, { type: quick[Number(e.code.slice(5))] }) }
+    if (e.shiftKey && !mod && ((e.key === 'ArrowUp' && at === 0) || (e.key === 'ArrowDown' && caretEnd(el) === text.length))) {
+      // Shift+arrow past the edge of a block goes on selecting whole blocks.
+      e.preventDefault()
+      const next = blocks[i + (e.key === 'ArrowUp' ? -1 : 1)]
+      el.blur()
+      getSelection()?.removeAllRanges()
+      return setSel(next ? [b.id, next.id] : [b.id])
+    }
     if (menu?.kind === 'slash' && slashItems.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -503,6 +640,20 @@ export function Editor({ page }: { page: Page }) {
         return bs.filter((x) => x.id !== b.id).map((x) => (x.id === prev.id ? { ...x, text: html, updatedAt: Date.now() } : x))
       })
       focusNext.current = { id: prev.id, offset }
+    } else if (e.key === 'Delete' && collapsed && at === text.length) {
+      let j = i + 1
+      while (blocks[j] && hidden.has(j)) j++
+      const next = blocks[j]
+      if (!next) return
+      e.preventDefault()
+      if (VOID.includes(next.type)) { el.blur(); return setSel([next.id]) }
+      const html = sanitize(el.innerHTML) + next.text
+      setDom(b.id, html)
+      change((bs, removed) => {
+        removed[next.id] = Date.now()
+        return bs.filter((x) => x.id !== next.id).map((x) => (x.id === b.id ? { ...x, text: html, updatedAt: Date.now() } : x))
+      })
+      focusNext.current = { id: b.id, offset: at }
     } else if (e.key === 'Tab') {
       e.preventDefault()
       if (b.type === 'code') { document.execCommand('insertText', false, '  '); return }
@@ -525,13 +676,22 @@ export function Editor({ page }: { page: Page }) {
         if (items.length) return change((bs) => bs.flatMap((x) => (x.id === b.id ? [x, ...items] : [x])))
       } catch { /* not ours; paste as text */ }
     }
-    const lines = e.clipboardData.getData('text/plain').replace(/\r/g, '').split('\n')
+    const files = [...e.clipboardData.files]
+    if (files.length) return void addFiles(files, b.id)
+    const pasted = e.clipboardData.getData('text/plain').replace(/\r/g, '')
+    // An address pasted over selected text makes that text a link.
+    if (/^https?:\/\/\S+$/.test(pasted.trim()) && !getSelection()?.isCollapsed) {
+      document.execCommand('createLink', false, pasted.trim())
+      return patch(b.id, { text: sanitize(e.currentTarget.innerHTML) })
+    }
+    const lines = pasted.split('\n')
     document.execCommand('insertText', false, lines[0])
     if (lines.length > 1) {
       const el = e.currentTarget
-      const more = lines.slice(1).map((l) => ({ ...newBlock('text', esc(l)), indent: b.indent }))
+      const more = lines.slice(1).filter((l) => l.trim() !== '').map((l) => ({ ...lineBlock(l), indent: b.indent }))
+      if (!more.length) return
       change((bs) => bs.flatMap((x) => (x.id === b.id ? [{ ...x, text: sanitize(el.innerHTML), updatedAt: Date.now() }, ...more] : [x])))
-      focusNext.current = { id: more[more.length - 1].id, offset: lines[lines.length - 1].length }
+      focusNext.current = { id: more[more.length - 1].id, offset: plain(more[more.length - 1].text).length }
     }
   }
 
@@ -545,7 +705,15 @@ export function Editor({ page }: { page: Page }) {
 
   const locked = !!page.locked
   return (
-    <div className={`editor${page.wide ? ' wide' : ''}`} ref={root} onMouseDown={onRootDown}>
+    <div className={`editor${page.wide ? ' wide' : ''}`} ref={root} onMouseDown={onRootDown}
+      onDragOver={(e) => { if (!drag && e.dataTransfer.types.includes('Files')) e.preventDefault() }}
+      onDrop={(e) => {
+        const files = [...e.dataTransfer.files]
+        if (drag || !files.length || locked) return
+        e.preventDefault()
+        addFiles(files, ((e.target as HTMLElement).closest('.row-wrap') as HTMLElement | null)?.dataset.block)
+      }}
+    >
       {page.cover && <div className={`cover ${page.cover}`} />}
       <div className="doc">
       <div className="page-head">
@@ -575,7 +743,7 @@ export function Editor({ page }: { page: Page }) {
         value={page.title}
         readOnly={locked}
         placeholder="새 페이지"
-        onChange={(e) => updatePage(page.id, (p) => ({ ...p, title: e.target.value }))}
+        onChange={(e) => updatePage(page.id, (p) => ({ ...p, title: e.target.value }), 'title')}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault()
@@ -592,10 +760,10 @@ export function Editor({ page }: { page: Page }) {
           <div
             key={b.id}
             data-block={b.id}
-            className={`row-wrap${dropClass}${drag?.id === b.id ? ' dragging' : ''}${sel.includes(b.id) ? ' selected' : ''}${b.comments?.length ? ' has-comments' : ''}`}
+            className={`row-wrap${dropClass}${drag && (drag.id === b.id || (sel.includes(drag.id) && sel.includes(b.id))) ? ' dragging' : ''}${sel.includes(b.id) ? ' selected' : ''}${b.comments?.length ? ' has-comments' : ''}`}
             style={{ marginLeft: (b.indent ?? 0) * 24 }}
             onDragOver={(e) => onDragOver(e, b)}
-            onDrop={(e) => { e.preventDefault(); if (drag?.over && drag.id !== drag.over) move(drag.id, drag.over, !!drag.after); setDrag(null) }}
+            onDrop={(e) => { e.preventDefault(); if (drag?.over && drag.id !== drag.over) move(sel.includes(drag.id) ? sel : drag.id, drag.over, !!drag.after); setDrag(null) }}
           >
             <div className="gutter">
               <button className="plus" title="아래에 블록 추가" tabIndex={-1} onClick={() => insertAfter(b, { ...newBlock(), indent: b.indent })}>＋</button>
@@ -604,7 +772,7 @@ export function Editor({ page }: { page: Page }) {
                 title="끌어서 옮기기, 눌러서 메뉴 열기"
                 tabIndex={-1}
                 draggable
-                onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.id); setDrag({ id: b.id }); setMenu(null) }}
+                onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.id); const rowEl = e.currentTarget.closest('.row-wrap'); if (rowEl) e.dataTransfer.setDragImage(rowEl, 60, 12); setDrag({ id: b.id }); setMenu(null) }}
                 onDragEnd={() => setDrag(null)}
                 onClick={() => { if (!sel.includes(b.id)) setSel([b.id]); setMenu(menu?.kind === 'block' && menu.id === b.id ? null : { kind: 'block', id: b.id }) }}
               >⋮⋮</button>
@@ -614,7 +782,7 @@ export function Editor({ page }: { page: Page }) {
               number={numbers[i]}
               pages={pages}
               blocks={blocks}
-              patch={(part) => patch(b.id, part)}
+              patch={(part, tag) => patch(b.id, part, tag)}
               editable={
                 <EditableText
                   block={b}
@@ -630,7 +798,7 @@ export function Editor({ page }: { page: Page }) {
               <div className="menu">
                 <div className="menu-label">기본 블록</div>
                 {slashItems.map((t, k) => (
-                  <button key={t.label} className={k === menu.index ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); applyType(b, t.type, '', t.variant) }}>
+                  <button key={t.label} className={k === menu.index ? 'on' : ''} onMouseEnter={() => { if (k !== menu.index) setMenu({ ...menu, index: k }) }} onMouseDown={(e) => { e.preventDefault(); applyType(b, t.type, '', t.variant) }}>
                     <span><i className="ico">{t.icon}</i>{t.label}</span>
                     <small>{t.hint}</small>
                   </button>
@@ -688,6 +856,7 @@ export function Editor({ page }: { page: Page }) {
         />
       )}
       </div>
+      {rect && <div className="sel-rect" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} />}
       {menu?.kind === 'block' && <div className="click-away" onClick={() => setMenu(null)} />}
       {picker && <div className="click-away" onClick={() => setPicker(null)} />}
       {bar && !locked && (
@@ -722,7 +891,7 @@ export function Editor({ page }: { page: Page }) {
   )
 }
 
-function BlockBody(props: { b: Block; number: number; pages: Record<string, Page>; blocks: Block[]; patch: (part: Partial<Block>) => void; editable: React.ReactNode }) {
+function BlockBody(props: { b: Block; number: number; pages: Record<string, Page>; blocks: Block[]; patch: (part: Partial<Block>, tag?: string) => void; editable: React.ReactNode }) {
   const { b, patch } = props
   if (b.type === 'divider') return <hr className="divider" />
   if (b.type === 'page') {
@@ -755,7 +924,8 @@ function EditableText(props: {
   // Runs before the editor's own layout effect places the caret in a new block.
   useLayoutEffect(() => { if (ref.current) ref.current.innerHTML = block.text }, [])
   // The DOM owns the text while this block has focus; outside changes (sync) are applied otherwise.
-  useEffect(() => {
+  // A layout effect, so that after undo the text is back before the editor returns the caret.
+  useLayoutEffect(() => {
     const el = ref.current
     if (el && document.activeElement !== el && sanitize(el.innerHTML) !== block.text) el.innerHTML = block.text
   }, [block.text])

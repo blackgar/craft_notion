@@ -3,7 +3,7 @@ import { fileUrl, storeFile } from './github'
 import { sanitize } from './inline'
 import { Block, Comment, Database, DbProp, DbRow, Page, uid } from './store'
 
-type Patch = (part: Partial<Block>) => void
+type Patch = (part: Partial<Block>, tag?: string) => void
 type Props = { b: Block; patch: Patch; readOnly?: boolean }
 
 /** Turns a `gh:files/…` attachment into an address the browser can load. A shared page supplies its own. */
@@ -46,7 +46,7 @@ export function Table({ b, patch, readOnly }: Props) {
   const rows = b.rows ?? [['', '', ''], ['', '', '']]
   const [at, setAt] = useState<[number, number]>([0, 0])
   const box = useRef<HTMLDivElement | null>(null)
-  const set = (i: number, j: number, html: string) => patch({ rows: rows.map((r, x) => (x === i ? r.map((c, y) => (y === j ? html : c)) : r)) })
+  const set = (i: number, j: number, html: string) => patch({ rows: rows.map((r, x) => (x === i ? r.map((c, y) => (y === j ? html : c)) : r)) }, `cell${i}.${j}`)
   const cols = rows[0]?.length ?? 0
   const focus = (i: number, j: number) => (box.current?.querySelectorAll('tr')[i]?.querySelectorAll('.cell')[j] as HTMLElement | undefined)?.focus()
   return (
@@ -145,10 +145,10 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
   const [q, setQ] = useState('')
   const [dragRow, setDragRow] = useState<string | null>(null)
   const [groupName, setGroupName] = useState('')
-  const set = (part: Partial<Database>) => patch({ db: { ...db, ...part } })
-  const setRow = (id: string, part: Partial<DbRow>) => set({ rows: db.rows.map((r) => (r.id === id ? { ...r, ...part } : r)) })
+  const set = (part: Partial<Database>, tag?: string) => patch({ db: { ...db, ...part } }, tag)
+  const setRow = (id: string, part: Partial<DbRow>) => set({ rows: db.rows.map((r) => (r.id === id ? { ...r, ...part } : r)) }, `row${id}`)
   const setVal = (id: string, prop: string, v: string | number | boolean) =>
-    set({ rows: db.rows.map((r) => (r.id === id ? { ...r, values: { ...r.values, [prop]: v } } : r)) })
+    set({ rows: db.rows.map((r) => (r.id === id ? { ...r, values: { ...r.values, [prop]: v } } : r)) }, `val${id}${prop}`)
   const setProp = (id: string, part: Partial<DbProp>) => set({ props: db.props.map((p) => (p.id === id ? { ...p, ...part } : p)) })
   const addRow = (values: DbRow['values'] = {}) => {
     const r: DbRow = { id: uid(), title: '', values }
@@ -193,7 +193,7 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
   return (
     <div className="db">
       <div className="db-head">
-        <input className="db-title" value={db.title} placeholder="새 데이터베이스" readOnly={readOnly} onChange={(e) => set({ title: e.target.value })} />
+        <input className="db-title" value={db.title} placeholder="새 데이터베이스" readOnly={readOnly} onChange={(e) => set({ title: e.target.value }, 'dbtitle')} />
         <div className="db-tools">
           <button className={db.view === 'table' ? 'on' : ''} onClick={() => set({ view: 'table' })}>▦ 표</button>
           <button className={db.view === 'board' ? 'on' : ''} onClick={() => set({ view: 'board' })}>▥ 보드</button>
@@ -322,7 +322,7 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
 // ---------------------------------------------------------------- media
 
 /** Images are stored inside the page file, so they are scaled down to at most 1400 px first. */
-async function shrinkImage(file: File): Promise<string> {
+export async function shrinkImage(file: File): Promise<string> {
   const img = await createImageBitmap(file)
   const k = Math.min(1, 1400 / Math.max(img.width, img.height))
   const c = document.createElement('canvas')

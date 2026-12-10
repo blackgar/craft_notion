@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, invite, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
-import { Page, childrenOf, createPage, deletePage, duplicatePage, restorePage, updatePage, useStore } from './store'
+import { Page, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, updatePage, useStore } from './store'
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -117,16 +117,41 @@ function Workspace({ pageId }: { pageId?: string }) {
   )
 }
 
+/** The page being dragged in the sidebar. */
+let draggedPage = ''
+
 function Tree(props: { parentId: string | null; pages: Record<string, Page>; current?: string; depth: number }) {
   const { pages, current, depth } = props
   const [closed, setClosed] = useState<Record<string, boolean>>({})
+  const [over, setOver] = useState<{ id: string; zone: 'before' | 'in' | 'after' } | null>(null)
   return (
     <>
       {childrenOf(pages, props.parentId).map((p) => {
         const kids = childrenOf(pages, p.id).length > 0
         return (
           <div key={p.id}>
-            <div className={`row${p.id === current ? ' on' : ''}`} style={{ paddingLeft: 8 + depth * 14 }}>
+            <div
+              className={`row${p.id === current ? ' on' : ''}${over?.id === p.id ? ` drop-${over.zone}` : ''}`}
+              style={{ paddingLeft: 8 + depth * 14 }}
+              draggable
+              onDragStart={(e) => { draggedPage = p.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.title) }}
+              onDragEnd={() => { draggedPage = ''; setOver(null) }}
+              onDragOver={(e) => {
+                if (!draggedPage || draggedPage === p.id) return
+                e.preventDefault()
+                const r = e.currentTarget.getBoundingClientRect()
+                const y = (e.clientY - r.top) / r.height
+                const zone = y < 0.3 ? 'before' : y > 0.7 ? 'after' : 'in'
+                if (over?.id !== p.id || over.zone !== zone) setOver({ id: p.id, zone })
+              }}
+              onDragLeave={() => setOver(null)}
+              onDrop={(e) => {
+                e.preventDefault()
+                if (draggedPage && over) over.zone === 'in' ? movePage(draggedPage, p.id) : movePage(draggedPage, p.parentId, { id: p.id, after: over.zone === 'after' })
+                draggedPage = ''
+                setOver(null)
+              }}
+            >
               <button className="twisty" onClick={() => setClosed({ ...closed, [p.id]: !closed[p.id] })}>
                 {kids ? (closed[p.id] ? '▸' : '▾') : '·'}
               </button>
