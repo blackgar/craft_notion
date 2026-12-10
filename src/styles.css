@@ -323,3 +323,5 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var
   .tail { height: 55vh; }
   .format-bar { max-width: calc(100vw - 16px); overflow-x: auto; }
 }
+.qr { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.qr img, .qr video { width: min(280px, 100%); border-radius: 8px; background: #fff; }

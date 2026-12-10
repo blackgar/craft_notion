@@ -156,7 +156,7 @@ GitHub **개인 액세스 토큰**을 앱 설정에 붙여 넣는다. 토큰은 
 | 설치형 웹앱 | manifest + service worker | 브라우저의 '홈 화면에 추가' | 로컬에서 설정만 확인 |
 
 - 데스크톱: 페이지는 `app://blocknotes/` 주소로 열리고 Node 권한이 없다(sandbox). 실행 취소·전체 선택은 메뉴에 넣지 않았다(페이지가 직접 처리). 바깥 링크는 기본 브라우저로 연다.
-- 공유 링크·블록 링크는 앱 안에서도 웹 주소(`https://blackgar.github.io/blocknotes/`)로 만들어진다 (`appBase`).
+- 공유 링크·블록 링크는 앱 안에서도 웹 주소(`https://blackgar.github.io/craft_notion/`)로 만들어진다 (`appBase`).
 - 휴대폰: 글을 쓰는 동안 키보드 위에 도구 막대가 뜬다(블록 추가, 종류, 들여쓰기, 굵게, 위아래, 실행 취소, 메뉴).
 - GitHub Actions의 `Build apps`(직접 실행)가 Mac·Windows 설치 파일, Android APK, iOS 시뮬레이터 빌드를 만든다.
 - Capacitor는 8.6.3으로 고정한다. npm의 9.1.1은 iOS용 Swift 패키지가 아직 없어 빌드가 깨진다.

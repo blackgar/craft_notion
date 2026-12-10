@@ -61,6 +61,20 @@ export async function connect(token: string, repoInput: string): Promise<Config>
   return cfg
 }
 
+/** A link that connects another device to the same workspace. It carries the token, so it is only ever shown as a QR code. */
+export function linkCode(cfg: Config) {
+  const data = btoa(JSON.stringify({ t: cfg.token, r: `${cfg.owner}/${cfg.repo}` })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return `${appBase()}#/link/${data}`
+}
+/** Reads what `linkCode` wrote: the whole link, or only the part after `#/link/`. */
+export function readLink(text: string): { token: string; repo: string } | null {
+  try {
+    const data = (/#\/link\/([\w-]+)/.exec(text)?.[1] ?? text).replace(/-/g, '+').replace(/_/g, '/')
+    const o = JSON.parse(atob(data))
+    return typeof o.t === 'string' && typeof o.r === 'string' ? { token: o.t, repo: o.r } : null
+  } catch { return null }
+}
+
 export function disconnect() {
   setState({ cfg: null, shas: {} })
 }

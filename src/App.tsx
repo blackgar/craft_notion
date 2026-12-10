@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
-import { connect, disconnect, fetchShared, invite, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
+import { connect, disconnect, fetchShared, invite, linkCode, readLink, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
 import { Page, appBase, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, toast, updatePage, useStore } from './store'
 
 function useHash() {
@@ -18,6 +18,7 @@ export function App() {
   const hash = useHash()
   const shared = /^#\/s\/([^/]+)\/([^/]+)\/([0-9a-f]+)$/.exec(hash)
   if (shared) return <SharedPage owner={shared[1]} repo={shared[2]} shareId={shared[3]} />
+  if (hash.startsWith('#/link/')) return <LinkDevice code={hash} />
   const m = /^#\/p\/([0-9a-f]+)(?:\?b=([0-9a-f]+))?$/.exec(hash)
   return <Workspace pageId={m?.[1]} blockId={m?.[2]} />
 }
@@ -340,6 +341,9 @@ function Settings({ onClose }: { onClose: () => void }) {
             <label><input type="checkbox" checked={canEdit} onChange={(e) => setCanEdit(e.target.checked)} /> 편집 허용</label>
             <button className="primary" disabled={a.busy || !who.trim()} onClick={() => a.run(async () => { await invite(who, canEdit); return `${who}님에게 초대를 보냈어요.` })}>초대</button>
           </div>
+          <h3>다른 기기 연결</h3>
+          <p className="muted">다른 기기의 Blocknotes에서 설정 → 'QR 코드로 연결'을 눌러 이 코드를 찍으면 토큰을 다시 넣지 않아도 돼요.</p>
+          <QrCode text={linkCode(cfg)} />
           <h3>연결 끊기</h3>
           <button onClick={() => { disconnect(); onClose() }}>이 기기에서 연결 끊기</button>
         </>
@@ -357,8 +361,100 @@ function Settings({ onClose }: { onClose: () => void }) {
             {a.busy ? '연결 중…' : '연결'}
           </button>
           <p className="muted">토큰은 이 기기의 브라우저 저장소에만 보관돼요.</p>
+          <h3>이미 연결한 기기가 있다면</h3>
+          <Scanner busy={a.busy} onRead={(l) => a.run(async () => { await connect(l.token, l.repo); return '연결했어요.' })} />
         </>
       )}
+      {a.note && <p className="note">{a.note}</p>}
+    </Modal>
+  )
+}
+
+/** Shows the connection code only while asked for, and hides it again after a minute. */
+function QrCode({ text }: { text: string }) {
+  const [src, setSrc] = useState('')
+  useEffect(() => {
+    if (!src) return
+    const t = setTimeout(() => setSrc(''), 60000)
+    return () => clearTimeout(t)
+  }, [src])
+  if (!src) return <button onClick={async () => setSrc(await (await import('qrcode')).toDataURL(text, { margin: 2, width: 560, errorCorrectionLevel: 'L' }))}>QR 코드 보기</button>
+  return (
+    <div className="qr">
+      <img src={src} alt="연결용 QR 코드" />
+      <p className="muted">⚠ 이 코드에는 GitHub 토큰이 들어 있어요. 화면을 캡처하거나 다른 사람에게 보여 주지 마세요. 1분 뒤 자동으로 가려져요.</p>
+      <button onClick={() => setSrc('')}>가리기</button>
+    </div>
+  )
+}
+
+/** Reads a connection code with the camera. */
+function Scanner({ busy, onRead }: { busy: boolean; onRead: (l: { token: string; repo: string }) => void }) {
+  const [on, setOn] = useState(false)
+  const [err, setErr] = useState('')
+  const video = useRef<HTMLVideoElement | null>(null)
+  useEffect(() => {
+    if (!on) return
+    let stop = false
+    let stream: MediaStream | undefined
+    let timer = 0
+    ;(async () => {
+      try {
+        const [{ default: jsQR }] = await Promise.all([import('jsqr')])
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+        if (stop) return stream.getTracks().forEach((t) => t.stop())
+        const v = video.current!
+        v.srcObject = stream
+        await v.play()
+        const canvas = document.createElement('canvas')
+        const look = () => {
+          if (stop) return
+          if (v.videoWidth) {
+            const k = Math.min(1, 720 / v.videoWidth)
+            canvas.width = v.videoWidth * k
+            canvas.height = v.videoHeight * k
+            const g = canvas.getContext('2d', { willReadFrequently: true })!
+            g.drawImage(v, 0, 0, canvas.width, canvas.height)
+            const found = jsQR(g.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)
+            const link = found && readLink(found.data)
+            if (link) { setOn(false); return onRead(link) }
+          }
+          timer = window.setTimeout(look, 200)
+        }
+        look()
+      } catch { setErr('카메라를 열지 못했어요. 카메라 권한을 허용했는지 확인해 주세요.'); setOn(false) }
+    })()
+    return () => { stop = true; clearTimeout(timer); stream?.getTracks().forEach((t) => t.stop()) }
+  }, [on])
+  return (
+    <div className="qr">
+      {on ? <video ref={video} playsInline muted /> : <button disabled={busy} onClick={() => { setErr(''); setOn(true) }}>📷 QR 코드로 연결</button>}
+      {on && <button onClick={() => setOn(false)}>취소</button>}
+      {!on && <p className="muted">연결된 기기의 설정 → 다른 기기 연결 → 'QR 코드 보기'를 찍어요.</p>}
+      {err && <p className="note">{err}</p>}
+    </div>
+  )
+}
+
+/** Opened from a connection code read by the phone's own camera app. */
+function LinkDevice({ code }: { code: string }) {
+  const [link] = useState(() => readLink(code))
+  const a = useAction()
+  // The token must not stay in the address bar or the history.
+  useEffect(() => { history.replaceState(null, '', location.pathname + '#/link/') }, [])
+  const home = () => { location.hash = '#/' }
+  return (
+    <Modal title="이 기기 연결" onClose={home}>
+      {link ? (
+        <>
+          <p><b>{link.repo}</b> 워크스페이스에 이 기기를 연결할까요?</p>
+          <p className="muted">내가 직접 띄운 QR 코드를 찍은 경우에만 연결하세요. 홈 화면에 추가한 앱은 저장소가 따로라서, 그 앱의 설정에서 'QR 코드로 연결'을 써야 해요.</p>
+          <div className="line">
+            <button className="primary" disabled={a.busy} onClick={() => a.run(async () => { await connect(link.token, link.repo); home(); return '연결했어요.' })}>{a.busy ? '연결 중…' : '연결'}</button>
+            <button onClick={home}>취소</button>
+          </div>
+        </>
+      ) : <p>연결 코드를 읽지 못했어요. QR 코드를 다시 띄워서 찍어 주세요.</p>}
       {a.note && <p className="note">{a.note}</p>}
     </Modal>
   )

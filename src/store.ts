@@ -108,7 +108,7 @@ export const toast = (text: string, undo?: () => void) => window.dispatchEvent(n
 
 /** Address of the web app, for links that other people open. Inside the desktop and phone apps the page has no web address of its own. */
 export const appBase = () =>
-  /^https?:$/.test(location.protocol) && location.hostname !== 'localhost' ? `${location.origin}${location.pathname}` : 'https://blackgar.github.io/blocknotes/'
+  /^https?:$/.test(location.protocol) && location.hostname !== 'localhost' ? `${location.origin}${location.pathname}` : 'https://blackgar.github.io/craft_notion/'
 
 const KEY = 'workspace-v1'
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
