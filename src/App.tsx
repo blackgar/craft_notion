@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
-import { connect, disconnect, fetchShared, invite, linkCode, readLink, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
+import { connect, disconnect, fetchShared, invite, linkCode, readLink, saveRelay, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
 import { Page, appBase, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, toast, updatePage, useStore } from './store'
 
 function useHash() {
@@ -252,9 +252,11 @@ function SyncBadge() {
   const cfg = useStore((s) => s.cfg)
   const sync = useStore((s) => s.sync)
   const dirty = useStore((s) => s.dirty.length)
+  const live = useStore((s) => s.live)
   if (!cfg) return <span className="badge">이 기기에만 저장됨</span>
   const text = sync.status === 'error' ? `오류: ${sync.message}` : sync.status === 'syncing' ? '동기화 중…' : dirty ? `올릴 변경 ${dirty}개` : '동기화됨'
-  return <button className={`badge ${sync.status}`} title={`${cfg.owner}/${cfg.repo}`} onClick={() => syncNow()}>{text}</button>
+  const mark = live ? '⚡ ' : ''
+  return <button className={`badge ${sync.status}`} title={`${cfg.owner}/${cfg.repo}`} onClick={() => syncNow()}>{mark}{text}</button>
 }
 
 function Toasts() {
@@ -341,6 +343,8 @@ function Settings({ onClose }: { onClose: () => void }) {
             <label><input type="checkbox" checked={canEdit} onChange={(e) => setCanEdit(e.target.checked)} /> 편집 허용</label>
             <button className="primary" disabled={a.busy || !who.trim()} onClick={() => a.run(async () => { await invite(who, canEdit); return `${who}님에게 초대를 보냈어요.` })}>초대</button>
           </div>
+          <h3>실시간 동기화</h3>
+          <RelaySettings />
           <h3>다른 기기 연결</h3>
           <p className="muted">다른 기기의 Blocknotes에서 설정 → 'QR 코드로 연결'을 눌러 이 코드를 찍으면 토큰을 다시 넣지 않아도 돼요.</p>
           <QrCode text={linkCode(cfg)} />
@@ -367,6 +371,36 @@ function Settings({ onClose }: { onClose: () => void }) {
       )}
       {a.note && <p className="note">{a.note}</p>}
     </Modal>
+  )
+}
+
+function RelaySettings() {
+  const relay = useStore((s) => s.relay)
+  const live = useStore((s) => s.live)
+  const [url, setUrl] = useState('')
+  const [key, setKey] = useState('')
+  const a = useAction()
+  if (relay) return (
+    <>
+      <p>{live ? '⚡ 실시간으로 연결돼 있어요.' : '연결하는 중이거나 끊겨 있어요. 끊겨 있는 동안에는 GitHub로만 동기화돼요.'} <span className="muted">({relay.url.replace(/^https:\/\//, '')})</span></p>
+      <p className="muted">이 설정은 워크스페이스 저장소에 함께 저장돼서, 다른 기기에는 자동으로 적용돼요. 주고받는 내용은 기기에서 암호화돼요.</p>
+      <button disabled={a.busy} onClick={() => a.run(async () => { await saveRelay(null); return '실시간 동기화를 껐어요.' })}>실시간 동기화 끄기</button>
+      {a.note && <p className="note">{a.note}</p>}
+    </>
+  )
+  const ok = /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url.trim()) && key.trim().length > 20
+  return (
+    <>
+      <p className="muted">Supabase 프로젝트를 연결하면 다른 기기에 1초 안에 반영돼요. 한 기기에서만 넣으면 돼요.</p>
+      <label className="field">Project URL<input placeholder="https://xxxx.supabase.co" value={url} onChange={(e) => setUrl(e.target.value)} /></label>
+      <label className="field">Publishable key (또는 anon key)<input autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} /></label>
+      <button className="primary" disabled={a.busy || !ok} onClick={() => a.run(async () => {
+        const { newSecret } = await import('./relay')
+        await saveRelay({ url: url.trim().replace(/\/$/, ''), key: key.trim(), secret: newSecret() })
+        return '저장했어요. 곧 연결돼요.'
+      })}>실시간 동기화 켜기</button>
+      {a.note && <p className="note">{a.note}</p>}
+    </>
   )
 }
 

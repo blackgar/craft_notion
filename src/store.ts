@@ -86,6 +86,9 @@ export interface Config {
   publicRepo: string
 }
 
+/** Where changes are passed on live (a Supabase project), and the key they are encrypted with. Kept in the data repository as relay.json. */
+export interface Relay { url: string; key: string; secret: string }
+
 export interface SyncState {
   status: 'idle' | 'syncing' | 'error'
   message: string
@@ -100,6 +103,9 @@ export interface State {
   pendingFiles: string[]
   shas: Record<string, string>
   cfg: Config | null
+  relay?: Relay | null
+  /** True while the live relay is connected. */
+  live?: boolean
   sync: SyncState
 }
 
@@ -137,15 +143,15 @@ export function setState(patch: Partial<State>) {
   if (!state.loaded) return
   clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => {
-    const { pages, dirty, shas, cfg, pendingFiles } = state
-    set(KEY, { pages, dirty, shas, cfg, pendingFiles })
+    const { pages, dirty, shas, cfg, pendingFiles, relay } = state
+    set(KEY, { pages, dirty, shas, cfg, pendingFiles, relay })
   }, 300)
 }
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => sel(state))
 }
 /** Called after every local edit; the sync engine uses it to schedule an upload. */
-export const onEdit = (l: () => void) => { editListeners.add(l) }
+export const onEdit = (l: () => void) => { editListeners.add(l); return () => { editListeners.delete(l) } }
 export const notifyEdit = () => editListeners.forEach((l) => l())
 
 export async function load() {

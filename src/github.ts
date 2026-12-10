@@ -1,5 +1,5 @@
 import { get, set } from 'idb-keyval'
-import { Config, Page, appBase, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, uid } from './store'
+import { Config, Page, Relay, appBase, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, uid } from './store'
 
 const API = 'https://api.github.com'
 
@@ -94,8 +94,24 @@ export function readLink(text: string): { token: string; repo: string } | null {
   } catch { return null }
 }
 
+/** Saves the live relay's settings into the data repository (or removes them when `relay` is null). */
+export async function saveRelay(relay: Relay | null) {
+  const cfg = getState().cfg
+  if (!cfg) throw new Error('먼저 GitHub를 연결해 주세요.')
+  const path = `/repos/${cfg.owner}/${cfg.repo}/contents/relay.json`
+  const now = await gh(cfg.token, `${path}?ref=${cfg.branch}`)
+  const sha = now.ok ? ((await now.json()).sha as string) : undefined
+  const r = relay
+    ? await gh(cfg.token, path, { method: 'PUT', body: JSON.stringify({ message: 'update relay.json', content: toB64(JSON.stringify(relay, null, 1)), sha, branch: cfg.branch }) })
+    : sha ? await gh(cfg.token, path, { method: 'DELETE', body: JSON.stringify({ message: 'remove relay.json', sha, branch: cfg.branch }) }) : null
+  if (r && !r.ok) await fail(r, '실시간 설정 저장')
+  relaySha = relay && r ? ((await r.json()).content.sha as string) : ''
+  setState({ relay })
+}
+
 export function disconnect() {
-  setState({ cfg: null, shas: {} })
+  relaySha = ''
+  setState({ cfg: null, shas: {}, relay: null })
 }
 
 async function putFile(cfg: Config, owner: string, repo: string, branch: string | undefined, path: string, text: string, sha?: string) {
@@ -173,6 +189,7 @@ export const publicFileUrl = (owner: string, repo: string) => async (src: string
 let running = false
 let treeEtag = ''
 let lastRemote: Record<string, string> = {}
+let relaySha = ''
 let again = false
 
 /** `true` skips looking at GitHub first: used right after an edit, so the upload starts at once. `'poll'` is the regular check. */
@@ -197,9 +214,17 @@ export async function syncNow(pushOnly: unknown = false) {
     if (t.status === 304) remote = lastRemote
     else if (t.ok) {
       treeEtag = t.headers.get('etag') ?? ''
+      let found = ''
       for (const e of (await t.json()).tree as { path: string; sha: string; type: string }[]) {
         const m = /^pages\/([0-9a-f]+)\.json$/.exec(e.path)
         if (m && e.type === 'blob') remote[m[1]] = e.sha
+        if (e.path === 'relay.json') found = e.sha
+      }
+      // The live relay's settings travel with the workspace, so they are entered on one device only.
+      if (found !== relaySha) {
+        const r = found ? await gh(cfg.token, `${base}/contents/relay.json?ref=${cfg.branch}`, { headers: { Accept: 'application/vnd.github.raw+json' } }) : null
+        const relay = r?.ok ? ((await r.json()) as Relay) : null
+        if (!found || (relay?.url && relay.key && relay.secret)) { relaySha = found; setState({ relay: found ? relay : null }) }
       }
     } else if (t.status !== 404 && t.status !== 409) await fail(t, '목록 받기')
     lastRemote = remote
@@ -226,7 +251,8 @@ export async function syncNow(pushOnly: unknown = false) {
       const s = getState()
       const mine = s.pages[id]
       const isDirty = s.dirty.includes(id)
-      const page = mine && isDirty ? mergePages(mine, theirs) : theirs
+      // A copy that arrived over the live relay can be newer than what GitHub has so far.
+      const page = mine && (isDirty || mine.updatedAt > theirs.updatedAt) ? mergePages(mine, theirs) : theirs
       setState({ pages: { ...s.pages, [id]: page }, shas: { ...s.shas, [id]: sha } })
     }))
     }
@@ -284,7 +310,8 @@ export function startSync() {
     typing = true
     pushes = pushes.filter((t) => now - t < 3600000)
     // Many uploads this hour: slow down so the limit on writes is never reached.
-    const [pause, most] = pushes.length > 350 ? [8000, 15000] : pushes.length > 200 ? [2500, 8000] : [800, 4000]
+    // With the live relay on, the other devices already have the change; GitHub only needs it for safekeeping.
+    const [pause, most] = pushes.length > 350 ? [8000, 15000] : pushes.length > 200 || getState().live ? [2500, 8000] : [800, 4000]
     clearTimeout(timer)
     timer = window.setTimeout(() => { first = 0; typing = false; syncNow(true) }, Math.max(0, Math.min(pause, first + most - now)))
   })
