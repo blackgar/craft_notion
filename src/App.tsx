@@ -3,7 +3,7 @@ import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, invite, linkCode, readLink, saveRelay, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
 import { useLayer, usePlace } from './layers'
-import { Page, appBase, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, toast, updatePage, useStore } from './store'
+import { Page, appBase, childrenOf, createPage, createSection, deletePage, deleteSection, duplicatePage, isPage, movePage, restorePage, sectionsOf, toast, updatePage, useStore } from './store'
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -32,7 +32,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
   const [navOpen, setNavOpen] = useState(false)
   const [navHidden, setNavHidden] = useState(() => localStorage.getItem('nav-hidden') === '1')
   useEffect(() => localStorage.setItem('nav-hidden', navHidden ? '1' : '0'), [navHidden])
-  const page = pageId && pages[pageId] && !pages[pageId].deleted ? pages[pageId] : undefined
+  const page = pageId && pages[pageId] && isPage(pages[pageId]) ? pages[pageId] : undefined
 
   useEffect(() => {
     if (!loaded || page) return
@@ -56,9 +56,10 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
   useLayer(more, () => setMore(false), () => document.querySelector('.topbar .more'))
   usePlace(more, () => document.querySelector<HTMLElement>('.topbar .more .menu'), () => document.querySelector('.topbar .more > button')?.getBoundingClientRect(), 'end')
   useLayer(navOpen, () => setNavOpen(false), () => document.querySelector('.sidebar'))
+  const [naming, setNaming] = useState<string | null>(null)
   if (!loaded) return null
   const trail: Page[] = []
-  for (let p = page; p; p = p.parentId ? pages[p.parentId] : undefined) trail.unshift(p)
+  for (let p = page; p && p.kind !== 'section'; p = p.parentId ? pages[p.parentId] : undefined) trail.unshift(p)
 
   return (
     <div className={`app${navOpen ? ' nav-open' : ''}${navHidden ? ' nav-hidden' : ''}`}>
@@ -67,23 +68,25 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
           <strong>내 워크스페이스</strong>
           <span>
             <button className="collapse" title="사이드바 접기 ⌘\" aria-label="사이드바 접기" onClick={() => setNavHidden(true)}>«</button>
-            <button title="새 페이지" onClick={() => (location.hash = `#/p/${createPage(null)}`)}>＋</button>
+            <button title="분류 추가" aria-label="분류 추가" onClick={() => setNaming(createSection(''))}>＋</button>
           </span>
         </div>
         <button className="side-btn" onClick={() => setPanel('search')}>🔍 검색 <small>⌘K</small></button>
         <nav>
-          {Object.values(pages).some((p) => p.favorite && !p.deleted) && (
+          {Object.values(pages).some((p) => p.favorite && isPage(p)) && (
             <>
               <div className="side-label">즐겨찾기</div>
-              {Object.values(pages).filter((p) => p.favorite && !p.deleted).map((p) => (
+              {Object.values(pages).filter((p) => p.favorite && isPage(p)).map((p) => (
                 <div key={p.id} className={`row${p.id === pageId ? ' on' : ''}`} style={{ paddingLeft: 12 }}>
                   <a href={`#/p/${p.id}`}>{p.icon || '📄'} {p.title || '새 페이지'}</a>
                 </div>
               ))}
             </>
           )}
-          <div className="side-label">개인 페이지</div>
-          <Tree parentId={null} pages={pages} current={pageId} depth={0} onTrash={trash} />
+          <Section pages={pages} current={pageId} onTrash={trash} />
+          {sectionsOf(pages).map((s) => (
+            <Section key={s.id} section={s} pages={pages} current={pageId} onTrash={trash} naming={naming === s.id} setNaming={(on) => setNaming(on ? s.id : null)} />
+          ))}
         </nav>
         <button className="side-btn" onClick={() => setPanel('trash')}>🗑 휴지통</button>
         <div className="side-foot">
@@ -136,6 +139,55 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
 
 /** The page being dragged in the sidebar. */
 let draggedPage = ''
+
+/** One named group of pages in the sidebar. Without `section` it is the first, built-in group. */
+function Section(props: { section?: Page; pages: Record<string, Page>; current?: string; onTrash: (p: Page) => void; naming?: boolean; setNaming?: (on: boolean) => void }) {
+  const { section: s, pages } = props
+  const id = s?.id ?? null
+  const [over, setOver] = useState(false)
+  const name = s ? s.title || '새 분류' : '개인 페이지'
+  const done = (text: string) => {
+    if (s && text.trim() !== s.title) updatePage(s.id, (p) => ({ ...p, title: text.trim() }))
+    props.setNaming?.(false)
+  }
+  return (
+    <>
+      <div
+        className={`side-label section${over ? ' drop-in' : ''}`}
+        onDragOver={(e) => { if (!draggedPage) return; e.preventDefault(); if (!over) setOver(true) }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); if (draggedPage) movePage(draggedPage, id); draggedPage = ''; setOver(false) }}
+      >
+        {s && props.naming ? (
+          <input
+            autoFocus defaultValue={s.title} placeholder="분류 이름" aria-label="분류 이름"
+            onFocus={(e) => e.target.select()}
+            onBlur={(e) => done(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Enter') e.currentTarget.blur()
+              if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.value = s.title; e.currentTarget.blur() }
+            }}
+          />
+        ) : (
+          <span className="name" title={s ? '두 번 눌러 이름 바꾸기' : undefined} onDoubleClick={() => props.setNaming?.(true)}>{name}</span>
+        )}
+        {s && !props.naming && (
+          <>
+            <button className="hover" title="이름 바꾸기" aria-label={`${name} 이름 바꾸기`} onClick={() => props.setNaming?.(true)}>✎</button>
+            <button className="hover" title="분류 삭제" aria-label={`${name} 분류 삭제`} onClick={() => {
+              const n = childrenOf(pages, s.id).length
+              toast(n ? `'${name}' 분류를 삭제했어요. 안의 페이지 ${n}개는 개인 페이지로 옮겼어요.` : `'${name}' 분류를 삭제했어요.`, deleteSection(s.id))
+            }}>🗑</button>
+          </>
+        )}
+        <button title={`${name}에 새 페이지`} aria-label={`${name}에 새 페이지`} onClick={() => (location.hash = `#/p/${createPage(id)}`)}>＋</button>
+      </div>
+      <Tree parentId={id} pages={pages} current={props.current} depth={0} onTrash={props.onTrash} />
+      {s && childrenOf(pages, s.id).length === 0 && <div className="side-empty">페이지가 없어요</div>}
+    </>
+  )
+}
 
 function Tree(props: { parentId: string | null; pages: Record<string, Page>; current?: string; depth: number; onTrash: (p: Page) => void }) {
   const { pages, current, depth } = props
@@ -197,7 +249,7 @@ function Search({ pages, onClose }: { pages: Record<string, Page>; onClose: () =
   const needle = q.trim().toLowerCase()
   const strip = (h: string) => h.replace(/<[^>]+>/g, '')
   const hits = Object.values(pages)
-    .filter((p) => !p.deleted)
+    .filter(isPage)
     .map((p) => ({ p, line: needle ? p.blocks.map((b) => strip([b.text, ...(b.rows ?? []).flat(), b.db?.title ?? '', ...(b.db?.rows ?? []).map((r) => r.title), b.name ?? ''].join(' '))).find((t) => t.toLowerCase().includes(needle)) : undefined }))
     .filter(({ p, line }) => !needle || p.title.toLowerCase().includes(needle) || line)
     .sort((a, b) => b.p.updatedAt - a.p.updatedAt)
@@ -222,12 +274,13 @@ function Search({ pages, onClose }: { pages: Record<string, Page>; onClose: () =
 /** Picks a new parent for a page. A page can't go under itself or its own sub-pages. */
 function Move({ page, pages, onClose }: { page: Page; pages: Record<string, Page>; onClose: () => void }) {
   const under = (p: Page): boolean => p.id === page.id || (!!p.parentId && !!pages[p.parentId] && under(pages[p.parentId]))
-  const list = Object.values(pages).filter((p) => !p.deleted && !under(p)).sort((a, b) => a.title.localeCompare(b.title, 'ko'))
+  const list = Object.values(pages).filter((p) => isPage(p) && !under(p)).sort((a, b) => a.title.localeCompare(b.title, 'ko'))
   const go = (parentId: string | null) => { updatePage(page.id, (p) => ({ ...p, parentId })); onClose() }
   return (
     <Modal title="옮길 위치 선택" onClose={onClose}>
       <div className="results">
-        <a onClick={() => go(null)}><b>🏠 최상위 (개인 페이지)</b></a>
+        <a onClick={() => go(null)}><b>🏠 개인 페이지</b></a>
+        {sectionsOf(pages).map((s) => <a key={s.id} onClick={() => go(s.id)}><b>🗂 {s.title || '새 분류'}</b></a>)}
         {list.map((p) => <a key={p.id} onClick={() => go(p.id)}><b>{p.icon || '📄'} {p.title || '새 페이지'}</b></a>)}
       </div>
     </Modal>
@@ -235,7 +288,7 @@ function Move({ page, pages, onClose }: { page: Page; pages: Record<string, Page
 }
 
 function Trash({ pages, onClose }: { pages: Record<string, Page>; onClose: () => void }) {
-  const gone = Object.values(pages).filter((p) => p.deleted).sort((a, b) => b.updatedAt - a.updatedAt)
+  const gone = Object.values(pages).filter((p) => p.deleted && p.kind !== 'section').sort((a, b) => b.updatedAt - a.updatedAt)
   return (
     <Modal title="휴지통" onClose={onClose}>
       <div className="results">

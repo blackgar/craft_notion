@@ -571,7 +571,7 @@ export function PageLink({ b, patch, pages, readOnly }: Props & { pages: Record<
     return <a className="block page" href={`#/p/${b.ref}`}>↗ {target?.icon || '📄'} {target?.title || '새 페이지'}{target?.deleted ? ' (휴지통)' : ''}</a>
   }
   if (readOnly) return null
-  const list = Object.values(pages).filter((p) => !p.deleted && p.title.toLowerCase().includes(q.toLowerCase())).slice(0, 8)
+  const list = Object.values(pages).filter((p) => !p.deleted && p.kind !== 'section' && p.title.toLowerCase().includes(q.toLowerCase())).slice(0, 8)
   return (
     <div className="embed-form col">
       <input placeholder="연결할 페이지 검색" autoFocus value={q} onChange={(e) => setQ(e.target.value)} />

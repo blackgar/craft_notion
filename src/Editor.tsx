@@ -647,7 +647,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
   const mentionItems = menu?.kind === 'mention'
     ? [
         ...('오늘 today'.includes(menu.query) ? [{ label: `🗓 오늘 — ${new Date().toLocaleDateString('ko-KR')}`, html: `<span style="color: rgb(138, 134, 125);">@${new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })}</span>` }] : []),
-        ...Object.values(pages).filter((p) => !p.deleted && p.id !== page.id && p.title.toLowerCase().includes(menu.query)).slice(0, 8)
+        ...Object.values(pages).filter((p) => !p.deleted && p.kind !== 'section' && p.id !== page.id && p.title.toLowerCase().includes(menu.query)).slice(0, 8)
           .map((p) => ({ label: `${p.icon || '📄'} ${p.title || '새 페이지'}`, html: `<a href="#/p/${p.id}">${p.icon || '📄'} ${esc(p.title || '새 페이지')}</a>` })),
       ]
     : []

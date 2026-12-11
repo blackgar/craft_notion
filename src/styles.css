@@ -332,3 +332,14 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var
 .dot-mark { display: block; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; background: currentColor; }
 .dot-mark.ring { background: none; border: 1.5px solid currentColor; }
 .dot-mark.square { border-radius: 1px; }
+
+/* Sidebar sections: a name, and on its right the button that adds a page to it. */
+.side-label.section { display: flex; align-items: center; gap: 2px; padding: 10px 4px 2px 10px; min-height: 34px; border-radius: 6px; }
+.side-label.section .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-label.section input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
+.side-label.section button { padding: 0 5px; font-size: 13px; color: var(--muted); line-height: 22px; }
+.side-label.section .hover { visibility: hidden; }
+.side-label.section:hover .hover, .side-label.section:focus-within .hover { visibility: visible; }
+.side-label.section.drop-in { background: var(--hover); }
+.side-empty { font-size: 12px; color: var(--muted); opacity: .7; padding: 2px 10px 4px 30px; }
+@media (max-width: 720px), (hover: none) { .side-label.section .hover { visibility: visible; } }

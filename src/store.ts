@@ -57,6 +57,8 @@ export interface Page {
   title: string
   icon: string
   parentId: string | null
+  /** 'section': not a page but a named group in the sidebar; the pages in it have it as their parent. Kept as a page so it syncs like one. */
+  kind?: 'section'
   /** Creation time; siblings are listed in this order. */
   order?: number
   blocks: Block[]
@@ -267,7 +269,7 @@ export function deletePage(id: string) {
 }
 
 export function restorePage(id: string) {
-  updatePage(id, (p) => ({ ...p, deleted: false, parentId: p.parentId && !getState().pages[p.parentId]?.deleted ? p.parentId : null }))
+  updatePage(id, (p) => ({ ...p, deleted: false, parentId: p.parentId && getState().pages[p.parentId] && !getState().pages[p.parentId].deleted ? p.parentId : null }))
 }
 
 export function duplicatePage(id: string): string | undefined {
@@ -282,9 +284,32 @@ export function duplicatePage(id: string): string | undefined {
   return copy.id
 }
 
+export const isPage = (p: Page) => !p.deleted && p.kind !== 'section'
+export const sectionsOf = (pages: Record<string, Page>) =>
+  Object.values(pages)
+    .filter((p) => !p.deleted && p.kind === 'section')
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
+
+export function createSection(title: string): string {
+  const p: Page = { ...makePage(null, title), kind: 'section', blocks: [] }
+  touch(p.id, { ...state.pages, [p.id]: p })
+  return p.id
+}
+
+/** Removes a section; its pages go to the first list instead of the trash. Returns how to put it all back. */
+export function deleteSection(id: string) {
+  const moved = childrenOf(state.pages, id).map((p) => p.id)
+  for (const pid of moved) updatePage(pid, (p) => ({ ...p, parentId: null }))
+  deletePage(id)
+  return () => {
+    updatePage(id, (p) => ({ ...p, deleted: false }))
+    for (const pid of moved) updatePage(pid, (p) => (p.parentId === null ? { ...p, parentId: id } : p))
+  }
+}
+
 export const childrenOf = (pages: Record<string, Page>, parentId: string | null) =>
   Object.values(pages)
-    .filter((p) => !p.deleted && p.parentId === parentId)
+    .filter((p) => isPage(p) && p.parentId === parentId)
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
 
 /** Block-level merge of two copies of the same page: the newer block wins, removals stick. */
