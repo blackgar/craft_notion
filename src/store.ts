@@ -81,6 +81,8 @@ export interface Page {
   favorite?: boolean
   locked?: boolean
   wide?: boolean
+  /** The page's own font style (page menu): '' follows the settings, or 'serif' | 'hand' | 'mono'. */
+  font?: string
   /** 2: block text is HTML. Older pages hold plain text and are converted when read. */
   v?: number
   /** The untouched welcome page made on a new device; never uploaded while a workspace already has pages. */

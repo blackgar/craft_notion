@@ -1,6 +1,7 @@
 import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Columns, Comments, DatabaseView, Equation, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
 import { IconPicker, PageIcon } from './Icon'
+import { pageFontStack, usePrefs } from './prefs'
 import { isImageIcon } from './emoji'
 import { storeFile } from './github'
 import { plain, sanitize } from './inline'
@@ -256,6 +257,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
   const [drag, setDrag] = useState<{ id: string; over?: string; after?: boolean } | null>(null)
   const [bar, setBar] = useState<{ x: number; y: number } | null>(null)
   const [picker, setPicker] = useState<'icon' | 'cover' | null>(null)
+  const prefs = usePrefs()
   /** Whole blocks picked with ⌘A, Shift+click, the handle or a drag in the margin. */
   const [sel, setSel] = useState<string[]>([])
   const [commenting, setCommenting] = useState<string | null>(null)
@@ -864,7 +866,8 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
 
   const locked = !!page.locked
   return (
-    <div className={`editor${page.wide ? ' wide' : ''}`} ref={root} onMouseDown={onRootDown}
+    <div className={`editor${page.wide ? ' wide' : ''}`} ref={root} onMouseDown={onRootDown} spellCheck={prefs.spell}
+      style={page.font ? ({ '--page-font': pageFontStack(page.font) } as React.CSSProperties) : undefined}
       onClick={(e) => {
         // Links inside editable text don't open by themselves.
         const a = (e.target as HTMLElement).closest('.content a, .cell a') as HTMLAnchorElement | null

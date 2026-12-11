@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { PageIcon } from './Icon'
-import { addInvite, isAdmin, listInvites, passwordProblem, removeInvite, resendConfirm, saveConnection, deviceConnection, sendReset, setPassword, signIn, signOut, signUp, unsent } from './auth'
+import { PAGE_FONTS, pageFontStack } from './prefs'
+import { FontsPane, PrefsPane, SettingRow } from './SettingsPanes'
+import { setDisplayName, addInvite, isAdmin, listInvites, passwordProblem, removeInvite, resendConfirm, saveConnection, deviceConnection, sendReset, setPassword, signIn, signOut, signUp, unsent } from './auth'
 import { FileCtx, SpaceCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, fileUrl, invite, linkCode, readLink, repoName, saveRelay, share, sharedFileUrl, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
@@ -43,7 +45,9 @@ export function App() {
 function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
   const loaded = useStore((s) => s.loaded)
   const pages = useStore((s) => s.pages)
-  const [panel, setPanel] = useState<'settings' | 'share' | 'search' | 'trash' | 'move' | 'help' | null>(null)
+  const [panel, setPanel] = useState<'settings' | 'share' | 'search' | 'trash' | 'move' | null>(null)
+  const [tab, setTab] = useState<Tab | undefined>()
+  const openSettings = (t?: Tab) => { setTab(t); setPanel('settings') }
   const [more, setMore] = useState(false)
   const [navOpen, setNavOpen] = useState(false)
   const [navHidden, setNavHidden] = useState(() => localStorage.getItem('nav-hidden') === '1')
@@ -128,8 +132,8 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
         </nav>
         <button className="side-btn" onClick={() => setPanel('trash')}>🗑 휴지통</button>
         <div className="side-foot">
-          <button onClick={() => setPanel('help')}>⌨ 단축키</button>
-          <button onClick={() => setPanel('settings')}>⚙ 설정</button>
+          <AccountMenu open={openSettings} />
+          <button className="side-gear" title="설정" aria-label="설정" onClick={() => openSettings()}>⚙</button>
         </div>
       </aside>
       <div className="scrim" onClick={() => setNavOpen(false)} />
@@ -150,6 +154,15 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
               <button aria-label="페이지 메뉴" onClick={() => setMore(!more)}>⋯</button>
               {more && (
                 <div className="menu right" onClick={() => setMore(false)}>
+                  {!ro && (
+                    <div className="font-tiles" role="radiogroup" aria-label="이 페이지 글꼴" onClick={(e) => e.stopPropagation()}>
+                      {PAGE_FONTS.map((f) => (
+                        <button key={f.id} role="radio" aria-checked={(page.font ?? '') === f.id} className={(page.font ?? '') === f.id ? 'on' : ''} onClick={() => updatePage(page.id, (p) => ({ ...p, font: f.id || undefined }))}>
+                          <b style={{ fontFamily: f.font ? pageFontStack(f.id) : 'var(--doc-font)' }}>Ag</b><small>{f.label}</small>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <button onClick={() => { navigator.clipboard.writeText(`${appBase()}#/p/${page.id}`); toast('링크를 복사했어요') }}><span>🔗 링크 복사</span></button>
                   <button onClick={() => { const id = duplicatePage(page.id); if (id) location.hash = `#/p/${id}` }}><span>⧉ 복제</span></button>
                   <button onClick={() => navigator.clipboard.writeText([page.title, ...page.blocks.map((x) => x.text.replace(/<[^>]+>/g, ''))].join('\n'))}><span>⎘ 페이지 내용 복사</span></button>
@@ -169,13 +182,12 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
           </FileCtx.Provider></SpaceCtx.Provider>
         )}
       </main>
-      {panel === 'settings' && <Settings onClose={() => setPanel(null)} />}
-      {panel === 'help' && <Help onClose={() => setPanel(null)} />}
+      {panel === 'settings' && <Settings start={tab} onClose={() => setPanel(null)} />}
       <Toasts />
       {panel === 'search' && <Search pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'trash' && <Trash pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'move' && page && <Move page={page} pages={pages} onClose={() => setPanel(null)} />}
-      {panel === 'share' && page && <Share page={page} onClose={() => setPanel(null)} onSettings={() => setPanel('settings')} />}
+      {panel === 'share' && page && <Share page={page} onClose={() => setPanel(null)} onSettings={() => openSettings('storage')} />}
     </div>
   )
 }
@@ -400,20 +412,6 @@ const KEYS: [string, [string, string][]][] = [
   ['서식', [['⌘B / ⌘I / ⌘U', '굵게 / 기울임 / 밑줄'], ['⌘⇧S', '취소선'], ['⌘E', '코드'], ['**글** *글* ~~글~~ `글`', '입력하면서 서식 적용']]],
   ['블록 다루기', [['Tab / ⇧Tab', '들여쓰기 / 내어쓰기'], ['⌘D', '복제'], ['⌘⇧↑ / ⌘⇧↓', '위 / 아래로 옮기기'], ['⌘⇧M', '댓글'], ['⌘⌥0~8', '텍스트, 제목 1~3, 할 일, 글머리, 번호, 토글, 코드로 바꾸기'], ['⇧↑ / ⇧↓', '블록 단위로 선택 넓히기'], ['Backspace / Delete', '선택한 블록 삭제']]],
 ]
-function Help({ onClose }: { onClose: () => void }) {
-  return (
-    <Modal title="단축키" onClose={onClose}>
-      <p className="muted">Windows에서는 ⌘ 대신 Ctrl, ⌥ 대신 Alt를 눌러요.</p>
-      {KEYS.map(([group, rows]) => (
-        <div key={group}>
-          <h3>{group}</h3>
-          {rows.map(([k, what]) => <div key={k} className="key-row"><kbd>{k}</kbd><span>{what}</span></div>)}
-        </div>
-      ))}
-    </Modal>
-  )
-}
-
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement | null>(null)
   useLayer(true, onClose, () => box.current)
@@ -438,62 +436,261 @@ function useAction() {
   return { busy, note, run }
 }
 
-function Settings({ onClose }: { onClose: () => void }) {
+type Tab = 'account' | 'prefs' | 'fonts' | 'members' | 'storage' | 'sync' | 'keys' | 'about'
+const TABS: { id: Tab; label: string; icon: string; group: string }[] = [
+  { id: 'account', label: '내 계정', icon: '👤', group: '계정' },
+  { id: 'prefs', label: '환경 설정', icon: '⚙', group: '계정' },
+  { id: 'fonts', label: '글꼴', icon: 'Aa', group: '계정' },
+  { id: 'members', label: '구성원 초대', icon: '👥', group: '워크스페이스' },
+  { id: 'storage', label: '저장소', icon: '🗄', group: '워크스페이스' },
+  { id: 'sync', label: '실시간 동기화', icon: '⚡', group: '워크스페이스' },
+  { id: 'keys', label: '단축키', icon: '⌨', group: '도움말' },
+  { id: 'about', label: '앱 정보', icon: 'ⓘ', group: '도움말' },
+]
+
+/** The first letter of a name on a coloured circle, the same colour for the same person everywhere. */
+function Avatar({ name, size = 28 }: { name: string; size?: number }) {
+  let h = 0
+  for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360
+  return <span className="avatar" aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.45, background: `hsl(${h} 45% 46%)` }}>{(name.trim()[0] ?? '?').toUpperCase()}</span>
+}
+
+function useMe() {
+  const user = useStore((s) => s.user)
   const cfg = useStore((s) => s.cfg)
-  const [token, setToken] = useState('')
-  const [repo, setRepo] = useState('notes-data')
+  const auth = useStore((s) => s.auth)
+  const name = user?.name || cfg?.login || '나'
+  return { user, cfg, auth, name, sub: user?.email || (cfg ? `GitHub ${cfg.login}` : '이 기기에만 저장 중') }
+}
+
+const leave = () => {
+  if (unsent() && !navigator.onLine && !confirm('아직 올라가지 않은 내용이 있어요. 지금 로그아웃하면 이 기기에만 있는 내용은 사라져요. 계속할까요?')) return
+  signOut()
+}
+
+/** Bottom of the sidebar: who is using the app, and a menu with settings, inviting and signing out. */
+function AccountMenu({ open: openTab }: { open: (tab: Tab) => void }) {
+  const me = useMe()
+  const [on, setOn] = useState(false)
+  useLayer(on, () => setOn(false), () => document.querySelector('.account'))
+  usePlace(on, () => document.querySelector<HTMLElement>('.account .menu'), () => document.querySelector('.account > button')?.getBoundingClientRect())
+  const go = (t: Tab) => { setOn(false); openTab(t) }
+  return (
+    <div className="account">
+      <button className="account-btn" aria-haspopup="menu" aria-expanded={on} onClick={() => setOn(!on)}>
+        <Avatar name={me.name} size={24} />
+        <span className="who">{me.name}의 CraftNotion</span>
+        <span aria-hidden="true" className="chev">⌃</span>
+      </button>
+      {on && (
+        <div className="menu account-menu" role="menu">
+          <div className="am-head"><Avatar name={me.name} size={36} /><div><b>{me.name}</b><small>{me.sub}</small></div></div>
+          <button role="menuitem" onClick={() => go(me.auth === 'in' ? 'account' : 'prefs')}><span>⚙ 설정</span></button>
+          {me.cfg && <button role="menuitem" onClick={() => go('members')}><span>👥 구성원 초대</span></button>}
+          <button role="menuitem" onClick={() => go('fonts')}><span>Aa 글꼴</span></button>
+          <button role="menuitem" onClick={() => go('keys')}><span>⌨ 단축키</span></button>
+          {me.auth === 'in' && <><div className="menu-sep" /><button role="menuitem" className="danger" onClick={() => { setOn(false); leave() }}><span>↩ 로그아웃</span></button></>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Settings in one window: tabs on the left grouped like most apps do (account, workspace, help), the chosen one on
+ *  the right. On a phone the tabs are a list and each opens as its own screen with a way back. Sign-out is always
+ *  at the bottom of the tabs. */
+function Settings({ onClose, start }: { onClose: () => void; start?: Tab }) {
+  const me = useMe()
+  const narrow = () => innerWidth <= 720
+  const tabs = TABS.filter((t) => (t.id === 'account' ? me.auth === 'in' : true))
+  const first = start && tabs.some((t) => t.id === start) ? start : tabs[0].id
+  const [tab, setTab] = useState<Tab | null>(start || !narrow() ? first : null)
+  const box = useRef<HTMLDivElement | null>(null)
+  // On a phone, Esc or the back button goes from a tab back to the list first, then closes.
+  useLayer(true, () => (narrow() && tab ? setTab(null) : onClose()), () => box.current)
+  const cur = tabs.find((t) => t.id === tab)
+  const groups = [...new Set(tabs.map((t) => t.group))]
+  return (
+    <div className="overlay">
+      <div className={`settings${tab ? ' has-tab' : ''}`} role="dialog" aria-label="설정" ref={box}>
+        <nav className="set-nav" aria-label="설정 메뉴">
+          <div className="set-me"><Avatar name={me.name} size={36} /><div><b>{me.name}</b><small>{me.sub}</small></div><button className="set-nav-close" aria-label="설정 닫기" onClick={onClose}>✕</button></div>
+          {groups.map((g) => (
+            <div key={g} className="set-nav-group">
+              <div className="set-nav-label">{g}</div>
+              {tabs.filter((t) => t.group === g).map((t) => (
+                <button key={t.id} className={tab === t.id ? 'on' : ''} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
+                  <i aria-hidden="true">{t.icon}</i>{t.label}
+                </button>
+              ))}
+            </div>
+          ))}
+          <div className="set-nav-foot">
+            {me.auth === 'in'
+              ? <button className="danger" onClick={leave}>↩ 로그아웃</button>
+              : <small className="muted">로그인 없이 이 기기에서 쓰는 중이에요</small>}
+          </div>
+        </nav>
+        <section className="set-body">
+          <header className="set-head">
+            <button className="set-back" aria-label="설정 메뉴로" onClick={() => setTab(null)}>‹</button>
+            <h2>{cur?.label ?? '설정'}</h2>
+            <button aria-label="닫기" onClick={onClose}>✕</button>
+          </header>
+          <div className="set-content">
+            {tab === 'account' && <AccountPane />}
+            {tab === 'prefs' && <PrefsPane toFonts={() => setTab('fonts')} />}
+            {tab === 'fonts' && <FontsPane />}
+            {tab === 'members' && <MembersPane />}
+            {tab === 'storage' && <StoragePane onClose={onClose} />}
+            {tab === 'sync' && <><p className="muted pane-lead">GitHub 저장은 몇 초에서 몇십 초 걸려요. 실시간 동기화를 켜면 다른 기기에 1초 안에 보여요.</p><RelaySettings /></>}
+            {tab === 'keys' && <KeysPane />}
+            {tab === 'about' && <AboutPane />}
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function AccountPane() {
+  const user = useStore((s) => s.user)
+  const [name, setName] = useState(user?.name ?? '')
+  const [cur, setCur] = useState('')
+  const [p1, setP1] = useState('')
+  const [open, setOpen] = useState(false)
+  const a = useAction()
+  const bad = p1 ? passwordProblem(p1) : ''
+  return (
+    <>
+      <div className="profile">
+        <Avatar name={name || user?.name || '?'} size={64} />
+        <div><b>{user?.name}</b><small>{user?.email}</small></div>
+      </div>
+      <h3 className="set-group">프로필</h3>
+      <form onSubmit={(e) => { e.preventDefault(); a.run(async () => { await setDisplayName(name); return '이름을 바꿨어요. 다른 기기에도 다음 로그인부터 보여요.' }) }}>
+        <SettingRow title="표시 이름" hint="댓글과 공유한 페이지에 보이는 이름이에요. 이미 단 댓글의 이름은 그대로예요.">
+          <div className="line"><input aria-label="표시 이름" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} /><button className="primary" disabled={a.busy || !name.trim() || name.trim() === user?.name}>저장</button></div>
+        </SettingRow>
+      </form>
+      <SettingRow title="이메일" hint="로그인할 때 쓰는 주소예요."><span className="set-value">{user?.email}</span></SettingRow>
+      <h3 className="set-group">보안</h3>
+      <SettingRow title="비밀번호" hint="바꾸면 다른 기기에서는 다시 로그인해야 해요.">
+        <button onClick={() => setOpen(!open)}>{open ? '취소' : '비밀번호 바꾸기'}</button>
+      </SettingRow>
+      {open && (
+        <form className="set-form" onSubmit={(e) => { e.preventDefault(); a.run(async () => { await setPassword(p1, cur); setCur(''); setP1(''); setOpen(false); return '비밀번호를 바꿨어요. 다른 기기에서는 다시 로그인해야 해요.' }) }}>
+          <label className="field">지금 비밀번호<input type="password" autoComplete="current-password" required value={cur} onChange={(e) => setCur(e.target.value)} /></label>
+          <label className="field">새 비밀번호 (12자 이상)<input type="password" autoComplete="new-password" required value={p1} onChange={(e) => setP1(e.target.value)} /></label>
+          {bad && <p className="muted">{bad}</p>}
+          <button className="primary" disabled={a.busy || !!bad || !p1 || !cur}>바꾸기</button>
+        </form>
+      )}
+      <SettingRow title="로그아웃" hint="이 기기에 내려받은 노트와 연결 정보를 지워요. 노트는 저장소에 그대로 있어서 다시 로그인하면 돌아와요.">
+        <button className="danger-outline" onClick={leave}>로그아웃</button>
+      </SettingRow>
+      {a.note && <p className="note" role="status">{a.note}</p>}
+    </>
+  )
+}
+
+function MembersPane() {
+  const cfg = useStore((s) => s.cfg)
+  const auth = useStore((s) => s.auth)
+  const [admin, setAdmin] = useState<boolean | null>(null)
   const [who, setWho] = useState('')
   const [canEdit, setCanEdit] = useState(true)
+  const a = useAction()
+  useEffect(() => { if (auth === 'in') isAdmin().then(setAdmin).catch(() => setAdmin(false)) }, [auth])
+  if (!cfg) return <p className="muted pane-lead">먼저 저장소를 연결해야 구성원을 초대할 수 있어요.</p>
+  if (auth !== 'in') return (
+    <>
+      <p className="muted pane-lead">GitHub 사용자를 이 저장소의 협업자로 추가해요. 초대받은 사람은 자기 토큰으로 <code>{cfg.owner}/{cfg.repo}</code>를 넣어 연결하면 돼요.</p>
+      <div className="line">
+        <input placeholder="GitHub 사용자 이름" aria-label="GitHub 사용자 이름" value={who} onChange={(e) => setWho(e.target.value)} />
+        <label className="check"><input type="checkbox" checked={canEdit} onChange={(e) => setCanEdit(e.target.checked)} /> 편집 허용</label>
+        <button className="primary" disabled={a.busy || !who.trim()} onClick={() => a.run(async () => { await invite(who, canEdit); return `${who}님에게 초대를 보냈어요.` })}>초대</button>
+      </div>
+      {a.note && <p className="note" role="status">{a.note}</p>}
+    </>
+  )
+  if (admin === null) return <p className="muted">확인하는 중…</p>
+  if (!admin) return <p className="muted pane-lead">구성원 초대는 워크스페이스를 관리하는 사람만 할 수 있어요. 초대하고 싶은 사람이 있으면 관리하는 사람에게 이메일 주소를 알려 주세요.</p>
+  return <Members />
+}
+
+function StoragePane({ onClose }: { onClose: () => void }) {
+  const cfg = useStore((s) => s.cfg)
   const shared = useStore((s) => s.shared)
   const auth = useStore((s) => s.auth)
+  const [token, setToken] = useState('')
+  const [repo, setRepo] = useState('notes-data')
   const a = useAction()
+  if (!cfg) return (
+    <>
+      <p className="pane-lead">GitHub를 연결하면 내 비공개 저장소에 내용이 저장되고, 다른 기기와 동기화돼요.</p>
+      <ol className="muted">
+        <li>GitHub → Settings → Developer settings → Personal access tokens에서 토큰을 만들어요. 권한은 <code>repo</code>가 필요해요.</li>
+        <li>아래에 토큰과 저장소 이름을 넣어요. 저장소가 없으면 비공개로 새로 만들어요.</li>
+        <li>초대받은 워크스페이스는 <code>소유자/저장소</code> 형식으로 넣어요.</li>
+      </ol>
+      <label className="field">토큰<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
+      <label className="field">저장소<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
+      <button className="primary" disabled={a.busy || !token || !repo} onClick={() => a.run(async () => { await linkUp({ token: token.trim(), repo }); return '연결했어요.' })}>{a.busy ? '연결 중…' : '연결'}</button>
+      <p className="muted">토큰은 이 기기의 브라우저 저장소에만 보관돼요.</p>
+      <h3 className="set-group">이미 연결한 기기가 있다면</h3>
+      <Scanner busy={a.busy} onRead={(l) => a.run(async () => { await linkUp(l); return '연결했어요.' })} />
+      {a.note && <p className="note" role="status">{a.note}</p>}
+    </>
+  )
   return (
-    <Modal title="설정" onClose={onClose}>
-      {auth === 'in' && <Account />}
-      {cfg ? (
-        <>
-          {auth === 'in' && <h3>저장소</h3>}
-          <p><b>{cfg.login}</b> 계정으로 <b>{cfg.owner}/{cfg.repo}</b> 저장소에 연결돼 있어요.</p>
-          {shared && <p className="muted">내 개인 페이지는 이 저장소의 <code>{cfg.dir || '맨 위'}</code> 폴더에, 공유 페이지는 <code>common</code> 폴더에 있어요. 이 기기는 이 두 곳만 내려받아요.</p>}
-          {auth !== 'in' && <>
-          <h3>사용자 초대</h3>
-          <p className="muted">GitHub 사용자를 이 워크스페이스 저장소의 협업자로 추가해요. 초대받은 사람은 자기 토큰으로 <code>{cfg.owner}/{cfg.repo}</code>를 입력해 연결하면 돼요.</p>
-          <div className="line">
-            <input placeholder="GitHub 사용자 이름" value={who} onChange={(e) => setWho(e.target.value)} />
-            <label><input type="checkbox" checked={canEdit} onChange={(e) => setCanEdit(e.target.checked)} /> 편집 허용</label>
-            <button className="primary" disabled={a.busy || !who.trim()} onClick={() => a.run(async () => { await invite(who, canEdit); return `${who}님에게 초대를 보냈어요.` })}>초대</button>
-          </div>
-          </>}
-          <h3>실시간 동기화</h3>
-          <RelaySettings />
-          {auth !== 'in' && <>
-          <h3>다른 기기 연결</h3>
-          <p className="muted">다른 기기의 CraftNotion에서 설정 → 'QR 코드로 연결'을 눌러 이 코드를 찍으면 토큰을 다시 넣지 않아도 돼요.</p>
-          <QrCode text={linkCode(cfg)} />
-          </>}
-          {auth !== 'in' && <><h3>연결 끊기</h3>
-          <button onClick={() => { disconnect(); onClose() }}>이 기기에서 연결 끊기</button></>}
-        </>
-      ) : (
-        <>
-          <p>GitHub를 연결하면 내 비공개 저장소에 내용이 저장되고, 다른 기기와 동기화돼요.</p>
-          <ol className="muted">
-            <li>GitHub → Settings → Developer settings → Personal access tokens에서 토큰을 만들어요. 권한은 <code>repo</code>가 필요해요.</li>
-            <li>아래에 토큰과 저장소 이름을 넣어요. 저장소가 없으면 비공개로 새로 만들어요.</li>
-            <li>초대받은 워크스페이스는 <code>소유자/저장소</code> 형식으로 넣어요.</li>
-          </ol>
-          <label className="field">토큰<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
-          <label className="field">저장소<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
-          <button className="primary" disabled={a.busy || !token || !repo} onClick={() => a.run(async () => { await linkUp({ token: token.trim(), repo }); return '연결했어요.' })}>
-            {a.busy ? '연결 중…' : '연결'}
-          </button>
-          <p className="muted">토큰은 이 기기의 브라우저 저장소에만 보관돼요.</p>
-          <h3>이미 연결한 기기가 있다면</h3>
-          <Scanner busy={a.busy} onRead={(l) => a.run(async () => { await linkUp(l); return '연결했어요.' })} />
-        </>
-      )}
-      {a.note && <p className="note">{a.note}</p>}
-    </Modal>
+    <>
+      <SettingRow title="연결된 저장소" hint={`GitHub 계정 ${cfg.login}`}>
+        <a className="set-value link" href={`https://github.com/${cfg.owner}/${cfg.repo}`} target="_blank" rel="noopener">{cfg.owner}/{cfg.repo} ↗</a>
+      </SettingRow>
+      {shared && <SettingRow title="폴더" hint="이 기기는 이 두 곳만 내려받아요."><span className="set-value">내 페이지 <code>{cfg.dir || '맨 위'}</code> · 공유 <code>common</code></span></SettingRow>}
+      <SettingRow title="동기화" hint={<SyncBadge />}>
+        <button disabled={a.busy} onClick={() => a.run(async () => { await syncNow(); return '저장소와 맞췄어요.' })}>{a.busy ? '맞추는 중…' : '지금 동기화'}</button>
+      </SettingRow>
+      {auth !== 'in' && <>
+        <h3 className="set-group">다른 기기 연결</h3>
+        <p className="muted">다른 기기의 CraftNotion에서 설정 → 저장소 → 'QR 코드로 연결'을 눌러 이 코드를 찍으면 토큰을 다시 넣지 않아도 돼요.</p>
+        <QrCode text={linkCode(cfg)} />
+        <h3 className="set-group">연결 끊기</h3>
+        <SettingRow title="이 기기에서 연결 끊기" hint="저장소의 노트는 그대로 남아요."><button className="danger-outline" onClick={() => { disconnect(); onClose() }}>연결 끊기</button></SettingRow>
+      </>}
+      {auth === 'in' && <p className="muted">로그인해서 쓰는 동안에는 저장소 연결이 계정에 묶여 있어요. 다른 기기에서는 같은 계정으로 로그인만 하면 돼요.</p>}
+      {a.note && <p className="note" role="status">{a.note}</p>}
+    </>
+  )
+}
+
+function KeysPane() {
+  return (
+    <>
+      <p className="muted pane-lead">Windows에서는 ⌘ 대신 Ctrl, ⌥ 대신 Alt를 눌러요.</p>
+      {KEYS.map(([group, rows]) => (
+        <div key={group}>
+          <h3 className="set-group">{group}</h3>
+          {rows.map(([k, what]) => <div key={k} className="key-row"><kbd>{k}</kbd><span>{what}</span></div>)}
+        </div>
+      ))}
+    </>
+  )
+}
+
+function AboutPane() {
+  const build = document.querySelector<HTMLScriptElement>('script[type=module][src*="assets/"]')?.getAttribute('src')?.match(/index-([\w-]+)\.js/)?.[1]
+  const where = /^https?:$/.test(location.protocol) ? (matchMedia('(display-mode: standalone)').matches ? '설치한 웹 앱' : '웹 브라우저') : '설치한 앱'
+  return (
+    <>
+      <div className="profile"><span className="app-mark" aria-hidden="true">CN</span><div><b>CraftNotion</b><small>가족이 함께 쓰는 노트</small></div></div>
+      <SettingRow title="지금 쓰는 곳"><span className="set-value">{where}</span></SettingRow>
+      <SettingRow title="빌드" hint="문제를 알릴 때 함께 알려 주세요."><span className="set-value"><code>{build ?? '개발용'}</code></span></SettingRow>
+      <SettingRow title="새 버전" hint="웹과 웹 앱은 다시 열 때 저절로 새 버전으로 바뀌어요. 지금 바로 받으려면 눌러요.">
+        <button onClick={() => location.reload()}>새로 불러오기</button>
+      </SettingRow>
+    </>
   )
 }
 
@@ -755,39 +952,6 @@ function Setup() {
       </div>
       {a.note && <p className="note" role="alert">{a.note}</p>}
     </Card>
-  )
-}
-
-function Account() {
-  const user = useStore((s) => s.user)
-  const [cur, setCur] = useState('')
-  const [p1, setP1] = useState('')
-  const [open, setOpen] = useState(false)
-  const a = useAction()
-  const bad = p1 ? passwordProblem(p1) : ''
-  return (
-    <>
-      <h3>계정</h3>
-      <p><b>{user?.name}</b> ({user?.email})로 로그인했어요.</p>
-      <div className="line">
-        <button onClick={() => setOpen(!open)}>비밀번호 바꾸기</button>
-        <button disabled={a.busy} onClick={() => {
-          if (!navigator.onLine && unsent() && !confirm('아직 올라가지 않은 내용이 있어요. 지금 로그아웃하면 이 기기에만 있는 내용은 사라져요. 계속할까요?')) return
-          a.run(() => signOut())
-        }}>로그아웃</button>
-      </div>
-      {open && (
-        <form onSubmit={(e) => { e.preventDefault(); a.run(async () => { await setPassword(p1, cur); setCur(''); setP1(''); setOpen(false); return '비밀번호를 바꿨어요. 다른 기기에서는 다시 로그인해야 해요.' }) }}>
-          <label className="field">지금 비밀번호<input type="password" autoComplete="current-password" required value={cur} onChange={(e) => setCur(e.target.value)} /></label>
-          <label className="field">새 비밀번호<input type="password" autoComplete="new-password" required value={p1} onChange={(e) => setP1(e.target.value)} /></label>
-          {bad && <p className="muted">{bad}</p>}
-          <button className="primary" disabled={a.busy || !!bad || !p1 || !cur}>바꾸기</button>
-        </form>
-      )}
-      <p className="muted">로그아웃하면 이 기기에 내려받은 노트와 연결 정보를 모두 지워요.</p>
-      {a.note && <p className="note" role="alert">{a.note}</p>}
-      <Members />
-    </>
   )
 }
 

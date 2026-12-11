@@ -225,6 +225,19 @@ export async function setPassword(password: string, current?: string) {
   await client.auth.signOut({ scope: 'others' }).catch(() => {})
 }
 
+/** The name shown to the others (comments, shared pages). Kept with the connection, so every device gets it. */
+export async function setDisplayName(name: string) {
+  const u = getState().user
+  const shown = name.trim()
+  if (!u) throw new Error('다시 로그인해 주세요.')
+  if (!shown) throw new Error('이름을 넣어 주세요.')
+  if (shown.length > 40) throw new Error('이름은 40자까지 쓸 수 있어요.')
+  const v = await readVault()
+  if (!v) throw new Error('연결 정보를 읽지 못했어요. 저장소를 다시 연결한 뒤 해 주세요.')
+  await writeVault({ ...v, name: shown })
+  setState({ user: { ...u, name: shown } })
+}
+
 /** True when something written here has not reached GitHub yet. */
 export const unsent = () => { const s = getState(); return s.dirty.length + s.pendingFiles.length + s.pendingShared.length > 0 }
 

@@ -5,11 +5,14 @@ import { startRelay } from './relay'
 import { load } from './store'
 import { initAuth } from './auth'
 import { closeTop } from './layers'
+import { apply as applyPrefs } from './prefs'
 import { Capacitor } from '@capacitor/core'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import '@fontsource-variable/hahmlet'
 import './styles.css'
 
+applyPrefs()
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs)
 createRoot(document.getElementById('root')!).render(<App />)
 
 // Android app: the back button (or back gesture) closes the window or menu on top first, then goes to the previous
