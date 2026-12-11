@@ -1,6 +1,6 @@
 {
   "appId": "io.github.blackgar.blocknotes",
-  "appName": "Craft_Notion",
+  "appName": "CraftNotion",
   "webDir": "dist",
   "backgroundColor": "#1c1b19",
   "ios": { "contentInset": "never" }

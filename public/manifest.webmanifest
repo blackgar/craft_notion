@@ -1,6 +1,6 @@
 {
-  "name": "Craft_Notion",
-  "short_name": "Craft_Notion",
+  "name": "CraftNotion",
+  "short_name": "CraftNotion",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -56,7 +56,7 @@ async function ensureRepo(token: string, owner: string, repo: string, isPrivate:
   if (r.status === 404 && mayCreate) {
     r = await gh(token, '/user/repos', {
       method: 'POST',
-      body: JSON.stringify({ name: repo, private: isPrivate, auto_init: true, description: 'Craft_Notion data' }),
+      body: JSON.stringify({ name: repo, private: isPrivate, auto_init: true, description: 'CraftNotion data' }),
     })
   }
   if (!r.ok) await fail(r, `저장소 ${owner}/${repo} 열기`)

@@ -48,7 +48,7 @@ const KEEPS_TYPE: BlockType[] = ['todo', 'bullet', 'number']
 const MEDIA: BlockType[] = ['image', 'bookmark', 'video', 'audio', 'file', 'embed']
 const VOID: BlockType[] = ['divider', 'page', 'link', 'table', 'database', 'toc', 'columns', 'equation', ...MEDIA]
 /** Clipboard format that keeps block types when copying inside the app. */
-const CLIP = 'application/x-blocknotes'
+const CLIP = 'application/x-craftnotion'
 const noop = () => {}
 const PLACEHOLDER: Partial<Record<BlockType, string>> = {
   text: "'/'를 눌러 블록을 삽입하세요", h1: '제목 1', h2: '제목 2', h3: '제목 3', h4: '제목 4', todo: '할 일', toggle: '토글', quote: '인용', callout: '내용을 입력하세요', code: '코드',

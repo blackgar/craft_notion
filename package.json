@@ -1,5 +1,5 @@
 {
-  "name": "blocknotes",
+  "name": "craftnotion",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -39,10 +39,10 @@
   },
   "main": "desktop/main.cjs",
   "description": "Block-based notes that sync through your own GitHub repository",
-  "author": "Craft_Notion",
+  "author": "CraftNotion",
   "build": {
     "appId": "io.github.blackgar.blocknotes",
-    "productName": "Craft_Notion",
+    "productName": "CraftNotion",
     "files": [
       "dist/**",
       "desktop/main.cjs"

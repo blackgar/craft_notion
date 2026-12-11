@@ -61,7 +61,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
     location.hash = `#/p/${first ? first.id : createPage(null)}`
   }, [loaded, page, pages])
   useEffect(() => { setNavOpen(false); setMore(false) }, [pageId])
-  useEffect(() => { document.title = page ? `${page.title || '새 페이지'} · Craft_Notion` : 'Craft_Notion' }, [page?.title])
+  useEffect(() => { document.title = page ? `${page.title || '새 페이지'} · CraftNotion` : 'CraftNotion' }, [page?.title])
   /** To the trash, with a way back. */
   const trash = (p: Page) => { deletePage(p.id); toast(`'${p.title || '새 페이지'}'을(를) 휴지통으로 옮겼어요`, () => { restorePage(p.id); location.hash = `#/p/${p.id}` }) }
   // ⌘K / Ctrl+K opens search (the editor takes it first when text is selected, to make a link).
@@ -465,7 +465,7 @@ function Settings({ onClose }: { onClose: () => void }) {
           <RelaySettings />
           {auth !== 'in' && <>
           <h3>다른 기기 연결</h3>
-          <p className="muted">다른 기기의 Craft_Notion에서 설정 → 'QR 코드로 연결'을 눌러 이 코드를 찍으면 토큰을 다시 넣지 않아도 돼요.</p>
+          <p className="muted">다른 기기의 CraftNotion에서 설정 → 'QR 코드로 연결'을 눌러 이 코드를 찍으면 토큰을 다시 넣지 않아도 돼요.</p>
           <QrCode text={linkCode(cfg)} />
           </>}
           {auth !== 'in' && <><h3>연결 끊기</h3>
@@ -598,7 +598,7 @@ const linkUp = (l: { token: string; repo: string }) => {
 }
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return <div className="auth-screen"><div className="modal"><div className="auth-brand">Craft_Notion</div><h2>{title}</h2>{children}</div></div>
+  return <div className="auth-screen"><div className="modal"><div className="auth-brand">CraftNotion</div><h2>{title}</h2>{children}</div></div>
 }
 
 function SignUp({ back }: { back: () => void }) {

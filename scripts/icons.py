@@ -51,5 +51,5 @@ for d, a, f in [('mdpi', 48, 108), ('hdpi', 72, 162), ('xhdpi', 96, 216), ('xxhd
     size(T + 'icon.png', a, r + 'ic_launcher.png'); size(T + 'round.png', a, r + 'ic_launcher_round.png'); size(T + 'fore.png', f, r + 'ic_launcher_foreground.png')
 # The iPhone icon may not carry an alpha channel at all: pass it through JPEG once to drop it.
 I = 'ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png'
-subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '100', I, '--out', '/tmp/blocknotes-icon.jpg'], check=True, capture_output=True)
-subprocess.run(['sips', '-s', 'format', 'png', '/tmp/blocknotes-icon.jpg', '--out', I], check=True, capture_output=True)
+subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '100', I, '--out', '/tmp/craftnotion-icon.jpg'], check=True, capture_output=True)
+subprocess.run(['sips', '-s', 'format', 'png', '/tmp/craftnotion-icon.jpg', '--out', I], check=True, capture_output=True)

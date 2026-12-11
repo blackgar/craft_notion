@@ -19,7 +19,7 @@ function open() {
     width: s.width || 1200, height: s.height || 800, x: s.x, y: s.y,
     minWidth: 380, minHeight: 400,
     backgroundColor: '#1c1b19',
-    title: 'Craft_Notion',
+    title: 'CraftNotion',
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: true },
   })
   win.loadURL(HOME)
