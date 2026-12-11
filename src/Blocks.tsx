@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { fileUrl, storeFile } from './github'
-import { useLayer } from './layers'
+import { useLayer, usePlace } from './layers'
 import { sanitize } from './inline'
 import { Block, Comment, Database, DbProp, DbRow, Page, uid } from './store'
 
@@ -166,6 +166,7 @@ function SelectCell(props: { p: DbProp; v: unknown; readOnly?: boolean; onChange
   const cur = props.p.options?.find((o) => o.id === props.v)
   const box = useRef<HTMLDivElement | null>(null)
   useLayer(open, () => setOpen(false), () => box.current)
+  usePlace(open, () => box.current?.querySelector<HTMLElement>('.menu'), () => box.current?.querySelector('.select-btn')?.getBoundingClientRect())
   return (
     <div className="select-cell" ref={box}>
       <button className="select-btn" disabled={props.readOnly} onClick={() => setOpen(!open)}>
@@ -213,6 +214,7 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
   const dbBox = useRef<HTMLDivElement | null>(null)
   const rowBox = useRef<HTMLDivElement | null>(null)
   useLayer(!!open, () => setOpen(null), () => rowBox.current)
+  usePlace(!!propMenu, () => dbBox.current?.querySelector<HTMLElement>('.prop-menu'), () => dbBox.current?.querySelector('.prop-menu')?.parentElement?.querySelector('.th-btn')?.getBoundingClientRect(), 'start', [propMenu])
   useLayer(!!propMenu, () => setPropMenu(null), () => dbBox.current?.querySelector('.prop-menu')?.parentElement)
   const [q, setQ] = useState('')
   const [dragRow, setDragRow] = useState<string | null>(null)

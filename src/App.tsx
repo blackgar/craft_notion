@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, invite, linkCode, readLink, saveRelay, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
-import { useLayer } from './layers'
+import { useLayer, usePlace } from './layers'
 import { Page, appBase, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, toast, updatePage, useStore } from './store'
 
 function useHash() {
@@ -54,6 +54,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
   }, [])
 
   useLayer(more, () => setMore(false), () => document.querySelector('.topbar .more'))
+  usePlace(more, () => document.querySelector<HTMLElement>('.topbar .more .menu'), () => document.querySelector('.topbar .more > button')?.getBoundingClientRect(), 'end')
   useLayer(navOpen, () => setNavOpen(false), () => document.querySelector('.sidebar'))
   if (!loaded) return null
   const trail: Page[] = []

@@ -2,7 +2,7 @@ import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState 
 import { Columns, Comments, DatabaseView, Equation, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
 import { storeFile } from './github'
 import { plain, sanitize } from './inline'
-import { useLayer } from './layers'
+import { useLayer, usePlace } from './layers'
 import { shiftCaret } from './merge'
 import { Block, BlockType, Page, appBase, createPage, esc, newBlock, newDatabase, redo, toast, typingState, uid, undo, updatePage, useStore } from './store'
 
@@ -300,6 +300,27 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
   useLayer(menu?.kind === 'block', () => setMenu(null), q('.menu.block-menu'), { keep: '.grip, .touch-bar' })
   useLayer(menu?.kind === 'slash' || menu?.kind === 'mention', () => setMenu(null), q('.menu.type-menu'), { keep: '.content' })
   useLayer(!!link, () => setLink(null), q('.format-bar'))
+  // …and opens right under what it belongs to, inside the window.
+  const qm = (sel: string) => () => root.current?.querySelector<HTMLElement>(sel)
+  const rowOf = (id?: string | null) => (id ? root.current?.querySelector(`[data-block="${id}"]`) : null)
+  const caretRect = () => {
+    const s = getSelection()
+    const r = s?.rangeCount ? s.getRangeAt(0) : null
+    const c = r && (r.getClientRects()[0] ?? r.getBoundingClientRect())
+    const el = menu && 'id' in menu ? els.current.get(menu.id) : null
+    return c && c.height ? c : el?.getBoundingClientRect()
+  }
+  usePlace(!!picker, qm('.menu.picker'), () => root.current?.querySelector(`[data-anchor="${picker}"]`)?.getBoundingClientRect(), 'start', [picker])
+  usePlace(menu?.kind === 'block', qm('.menu.block-menu'), () => {
+    const row = rowOf(menu && 'id' in menu ? menu.id : null)
+    const g = row?.querySelector('.grip')?.getBoundingClientRect()
+    return g && g.width ? g : row?.getBoundingClientRect()
+  }, 'start', [menu])
+  usePlace(menu?.kind === 'slash' || menu?.kind === 'mention', qm('.menu.type-menu'), caretRect, 'start', [menu])
+  usePlace(!!commenting, qm('.comments:not(.inline)'), () => {
+    const row = rowOf(commenting)
+    return (row?.querySelector('.cbadge') ?? row?.querySelector('.content') ?? row)?.getBoundingClientRect()
+  }, 'end', [commenting])
   useLayoutEffect(() => {
     const f = focusNext.current
     if (!f) return
@@ -834,11 +855,11 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
       {page.cover && <div className={`cover ${page.cover}`} />}
       <div className="doc">
       <div className="page-head">
-        {page.icon && <button className="page-icon" disabled={locked} onClick={() => setPicker(picker === 'icon' ? null : 'icon')}>{page.icon}</button>}
+        {page.icon && <button className="page-icon" data-anchor="icon" disabled={locked} onClick={() => setPicker(picker === 'icon' ? null : 'icon')}>{page.icon}</button>}
         {!locked && (
           <div className="head-actions">
-            {!page.icon && <button onClick={() => setPicker('icon')}>☺ 아이콘 추가</button>}
-            <button onClick={() => setPicker(picker === 'cover' ? null : 'cover')}>▣ {page.cover ? '커버 변경' : '커버 추가'}</button>
+            {!page.icon && <button data-anchor="icon" onClick={() => setPicker('icon')}>☺ 아이콘 추가</button>}
+            <button data-anchor="cover" onClick={() => setPicker(picker === 'cover' ? null : 'cover')}>▣ {page.cover ? '커버 변경' : '커버 추가'}</button>
             {!page.comments?.length && <button onClick={() => setPageTalk(!pageTalk)}>💬 댓글 추가</button>}
           </div>
         )}
