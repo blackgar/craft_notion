@@ -195,7 +195,7 @@ function subtreeEnd(blocks: Block[], i: number) {
 }
 
 function Prefix({ b, number, onCheck, onToggle }: { b: Block; number: number; onCheck?: (v: boolean) => void; onToggle?: () => void }) {
-  if (b.type === 'todo') return <input type="checkbox" checked={!!b.checked} disabled={!onCheck} onChange={(e) => onCheck?.(e.target.checked)} />
+  if (b.type === 'todo') return <input type="checkbox" aria-label={b.checked ? '완료 취소' : '완료로 표시'} checked={!!b.checked} disabled={!onCheck} onChange={(e) => onCheck?.(e.target.checked)} />
   if (b.type === 'bullet') return <span className="marker"><i className={`dot-mark ${BULLETS[(b.indent ?? 0) % 3]}`} /></span>
   if (b.type === 'number') return <span className="marker">{numberLabel(number, b.indent)}</span>
   if (b.type === 'toggle') return <button className="marker arrow" tabIndex={-1} aria-label="토글 열기/닫기" onClick={onToggle}>{b.collapsed ? '▸' : '▾'}</button>
@@ -1067,17 +1067,17 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
             <option value="" disabled>전환</option>
             {TURN_INTO.map((t) => <option key={t} value={t}>{TYPES.find((x) => x.type === t)!.label}</option>)}
           </select>
-          <button title="굵게 ⌘B" onClick={() => format('bold')}><b>B</b></button>
-          <button title="기울임 ⌘I" onClick={() => format('italic')}><i>I</i></button>
-          <button title="밑줄 ⌘U" onClick={() => format('underline')}><u>U</u></button>
-          <button title="취소선 ⌘⇧S" onClick={() => format('strikeThrough')}><s>S</s></button>
-          <button title="코드 ⌘E" onClick={() => format('code')}>{'</>'}</button>
-          <button title="링크 ⌘K" onClick={() => format('link')}>🔗</button>
-          <button title="글자 색: 빨강" className="fg-red" onClick={() => format('foreColor', '#d44c47')}>A</button>
-          <button title="글자 색: 파랑" className="fg-blue" onClick={() => format('foreColor', '#337ea9')}>A</button>
-          <button title="형광펜" onClick={() => format('hiliteColor', 'rgba(255, 212, 0, 0.35)')}>🖍</button>
-          <button title="서식 지우기" onClick={() => format('removeFormat')}>T×</button>
-          <button title="댓글 ⌘⇧M" onClick={() => {
+          <button title="굵게 ⌘B" aria-label="굵게" onClick={() => format('bold')}><b>B</b></button>
+          <button title="기울임 ⌘I" aria-label="기울임" onClick={() => format('italic')}><i>I</i></button>
+          <button title="밑줄 ⌘U" aria-label="밑줄" onClick={() => format('underline')}><u>U</u></button>
+          <button title="취소선 ⌘⇧S" aria-label="취소선" onClick={() => format('strikeThrough')}><s>S</s></button>
+          <button title="코드 ⌘E" aria-label="코드" onClick={() => format('code')}>{'</>'}</button>
+          <button title="링크 ⌘K" aria-label="링크" onClick={() => format('link')}>🔗</button>
+          <button title="글자 색: 빨강" aria-label="글자 색: 빨강" className="fg-red" onClick={() => format('foreColor', '#d44c47')}>A</button>
+          <button title="글자 색: 파랑" aria-label="글자 색: 파랑" className="fg-blue" onClick={() => format('foreColor', '#337ea9')}>A</button>
+          <button title="형광펜" aria-label="형광펜" onClick={() => format('hiliteColor', 'rgba(255, 212, 0, 0.35)')}>🖍</button>
+          <button title="서식 지우기" aria-label="서식 지우기" onClick={() => format('removeFormat')}>T×</button>
+          <button title="댓글 ⌘⇧M" aria-label="댓글" onClick={() => {
             const n = getSelection()?.anchorNode
             const id = ((n instanceof Element ? n : n?.parentElement)?.closest('.content') as HTMLElement | null)?.dataset.id
             if (id) setCommenting(id)

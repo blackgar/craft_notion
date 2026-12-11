@@ -273,20 +273,21 @@ function Tree(props: { parentId: string | null; items?: Page[]; pages: Record<st
                 setOver(null)
               }}
             >
-              <button className="twisty" onClick={() => setClosed({ ...closed, [p.id]: !closed[p.id] })}>
+              <button className="twisty" tabIndex={kids ? undefined : -1} aria-hidden={kids ? undefined : true} aria-label={kids ? `${p.title || '새 페이지'} ${closed[p.id] ? '펼치기' : '접기'}` : undefined} aria-expanded={kids ? !closed[p.id] : undefined} onClick={() => setClosed({ ...closed, [p.id]: !closed[p.id] })}>
                 {kids ? (closed[p.id] ? '▸' : '▾') : '·'}
               </button>
               <a href={`#/p/${p.id}`}>{p.icon || '📄'} {p.title || '새 페이지'}</a>
               <button
                 className="hover"
                 title="하위 페이지 추가"
+                aria-label={`${p.title || '새 페이지'}에 하위 페이지 추가`}
                 onClick={() => {
                   const id = createPage(p.id)
                   updatePage(p.id, (x) => ({ ...x, blocks: [...x.blocks, { id: id + 'b', type: 'page', text: '', ref: id, updatedAt: Date.now() }] }))
                   location.hash = `#/p/${id}`
                 }}
               >＋</button>
-              {!readOnly(p) && <button className="hover" title="휴지통으로 이동" onClick={() => props.onTrash(p)}>🗑</button>}
+              {!readOnly(p) && <button className="hover" title="휴지통으로 이동" aria-label={`${p.title || '새 페이지'} 휴지통으로 이동`} onClick={() => props.onTrash(p)}>🗑</button>}
             </div>
             {kids && !closed[p.id] && <Tree parentId={p.id} pages={pages} current={current} depth={depth + 1} onTrash={props.onTrash} />}
           </div>
@@ -418,7 +419,7 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   return (
     <div className="overlay">
       <div className="modal" role="dialog" aria-label={title} ref={box}>
-        <div className="modal-head"><h2>{title}</h2><button onClick={onClose}>✕</button></div>
+        <div className="modal-head"><h2>{title}</h2><button aria-label="닫기" onClick={onClose}>✕</button></div>
         {children}
       </div>
     </div>
@@ -647,7 +648,7 @@ function SignUp({ back }: { back: () => void }) {
       <p className="muted">초대받은 이메일 주소로만 가입할 수 있어요.</p>
       <form onSubmit={(e) => { e.preventDefault(); a.run(async () => { await signUp(email, p1, name); setSent(true) }) }}>
         <label className="field">이름<input autoComplete="name" required value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label className="field">이메일<input type="email" autoComplete="username" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <label className="field">이메일<input type="email" spellCheck={false} autoComplete="username" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label className="field">비밀번호 (12자 이상)<input type="password" autoComplete="new-password" required value={p1} onChange={(e) => setP1(e.target.value)} /></label>
         <label className="field">비밀번호 한 번 더<input type="password" autoComplete="new-password" required value={p2} onChange={(e) => setP2(e.target.value)} /></label>
         {bad && <p className="muted">{bad}</p>}
@@ -679,7 +680,7 @@ function Login() {
           return '가입된 주소라면 재설정 메일을 보냈어요. 메일의 링크를 이 기기에서 열어 주세요.'
         })
       }}>
-        <label className="field">이메일<input type="email" autoComplete="username" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <label className="field">이메일<input type="email" spellCheck={false} autoComplete="username" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         {!forgot && <label className="field">비밀번호<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPw(e.target.value)} /></label>}
         <div className="line">
           <button className="primary" disabled={a.busy}>{a.busy ? '확인 중…' : forgot ? '재설정 메일 받기' : '로그인'}</button>
@@ -805,7 +806,7 @@ function Members() {
       <h3>구성원 초대</h3>
       <p className="muted">① 아래에 초대할 사람의 이메일을 넣어요. 명단에 있는 주소만 가입할 수 있어요. ② 초대 링크를 그 사람에게만 전해요. 그 사람은 가입하고 메일 확인을 마친 뒤 링크를 붙여 넣으면 돼요.</p>
       <form className="line" onSubmit={(e) => { e.preventDefault(); a.run(async () => { await addInvite(email); setEmail(''); await load(); return '명단에 넣었어요.' }) }}>
-        <input type="email" placeholder="초대할 이메일" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input type="email" spellCheck={false} placeholder="초대할 이메일" value={email} onChange={(e) => setEmail(e.target.value)} />
         <button className="primary" disabled={a.busy || !email.trim()}>추가</button>
       </form>
       {list.map((m) => (
