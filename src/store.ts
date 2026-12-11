@@ -59,6 +59,14 @@ export interface Page {
   parentId: string | null
   /** 'section': not a page but a named group in the sidebar; the pages in it have it as their parent. Kept as a page so it syncs like one. */
   kind?: 'section'
+  /** 'shared': kept in the repository both people use. Without it the page is in its owner's own repository. */
+  space?: 'shared'
+  /** For shared pages: who shared it (user id and name), and whether the other person may only read it. */
+  owner?: string
+  ownerName?: string
+  access?: 'view' | 'edit'
+  /** Left behind (with `deleted`) when a page moved between the two repositories: the id it has there. */
+  movedTo?: string
   /** Creation time; siblings are listed in this order. */
   order?: number
   blocks: Block[]
@@ -91,6 +99,10 @@ export interface Config {
 /** Where changes are passed on live (a Supabase project), and the key they are encrypted with. Kept in the data repository as relay.json. */
 export interface Relay { url: string; key: string; secret: string }
 
+export type Space = '' | 'shared'
+export const spaceOf = (p?: Page | null): Space => p?.space ?? ''
+export interface User { id: string; email: string; name: string }
+
 export interface SyncState {
   status: 'idle' | 'syncing' | 'error'
   message: string
@@ -106,6 +118,15 @@ export interface State {
   shas: Record<string, string>
   cfg: Config | null
   relay?: Relay | null
+  /** The repository both people use, its attachments waiting for upload, and its live relay. */
+  shared?: Config | null
+  pendingShared: string[]
+  sharedRelay?: Relay | null
+  /** Who is signed in. 'off': this copy of the app has no sign-in; '': not known yet. */
+  auth: '' | 'off' | 'out' | 'opening' | 'in' | 'setup' | 'recover'
+  user?: User | null
+  /** The sign-in service; also used for the live relay. */
+  authCfg?: { url: string; key: string } | null
   /** True while the live relay is connected. */
   live?: boolean
   sync: SyncState
@@ -133,7 +154,7 @@ export const newDatabase = (view: Database['view']): Database => ({
 })
 export const newBlock = (type: BlockType = 'text', text = ''): Block => ({ id: uid(), type, text, updatedAt: Date.now() })
 
-let state: State = { loaded: false, pages: {}, dirty: [], pendingFiles: [], shas: {}, cfg: null, sync: { status: 'idle', message: '', at: 0 } }
+let state: State = { loaded: false, pages: {}, dirty: [], pendingFiles: [], pendingShared: [], auth: '', shas: {}, cfg: null, sync: { status: 'idle', message: '', at: 0 } }
 const listeners = new Set<() => void>()
 const editListeners = new Set<() => void>()
 let saveTimer: number | undefined
@@ -145,8 +166,8 @@ export function setState(patch: Partial<State>) {
   if (!state.loaded) return
   clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => {
-    const { pages, dirty, shas, cfg, pendingFiles, relay } = state
-    set(KEY, { pages, dirty, shas, cfg, pendingFiles, relay })
+    const { pages, dirty, shas, cfg, pendingFiles, relay, shared, pendingShared, sharedRelay, user } = state
+    set(KEY, { pages, dirty, shas, cfg, pendingFiles, relay, shared, pendingShared, sharedRelay, user })
   }, 300)
 }
 export function useStore<T>(sel: (s: State) => T): T {
@@ -169,6 +190,7 @@ export async function load() {
   const saved = (await get(KEY)) as Partial<State> | undefined
   state = { ...state, ...saved, loaded: true }
   state.pages = Object.fromEntries(Object.entries(state.pages).map(([k, p]) => [k, normalizePage(p)]))
+  state.pendingShared ??= []
   if (Object.keys(state.pages).length === 0) {
     const p = makePage(null, '시작하기')
     p.blocks = [
@@ -191,8 +213,12 @@ function touch(id: string, pages: Record<string, Page>) {
   editListeners.forEach((l) => l())
 }
 
-export function createPage(parentId: string | null): string {
+/** A new page is kept where its parent is, and shared the same way. */
+export function createPage(parentId: string | null, space: Space = ''): string {
+  const up = parentId ? state.pages[parentId] : undefined
   const p = makePage(parentId)
+  if (up?.space) Object.assign(p, { space: up.space, owner: up.owner, ownerName: up.ownerName, access: up.access })
+  else if (space) Object.assign(p, { space, owner: state.user?.id, ownerName: state.user?.name, access: 'edit' })
   touch(p.id, { ...state.pages, [p.id]: p })
   return p.id
 }
@@ -285,6 +311,75 @@ export function duplicatePage(id: string): string | undefined {
 }
 
 export const isPage = (p: Page) => !p.deleted && p.kind !== 'section'
+/** True when this page was shared by the other person for reading only. */
+export const readOnly = (p: Page, me = state.user?.id) => p.space === 'shared' && p.access === 'view' && !!p.owner && p.owner !== me
+
+/** The pages listed at the top of each part of the sidebar. A page shared for reading stays in its owner's own list;
+ *  the other person finds it under 'theirs'. */
+export function rootsOf(pages: Record<string, Page>, group: 'mine' | 'shared' | 'theirs', me = state.user?.id) {
+  const top = (p: Page) => !p.parentId || !pages[p.parentId] || pages[p.parentId].deleted
+  const kept = (p: Page) => p.space === 'shared' && p.access === 'view'
+  return Object.values(pages).filter((p) => {
+    if (!isPage(p)) return false
+    if (group === 'mine') return !p.parentId && (!p.space || (kept(p) && (!p.owner || p.owner === me)))
+    if (group === 'shared') return p.space === 'shared' && !kept(p) && (top(p) || !pages[p.parentId!].space)
+    return kept(p) && !!p.owner && p.owner !== me && top(p)
+  }).sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id))
+}
+
+/** A page with everything under it. */
+export function treeOf(id: string) {
+  const ids = [id]
+  for (let i = 0; i < ids.length; i++) for (const p of Object.values(state.pages)) if (p.parentId === ids[i] && !p.deleted && !ids.includes(p.id)) ids.push(p.id)
+  return ids.map((x) => state.pages[x]).filter(Boolean)
+}
+
+/** Shares a page (and the pages under it) with the other person, changes how it is shared, or takes it back ('none').
+ *  Going between a person's own repository and the shared one, the pages get new ids there and the old ones stay
+ *  behind as removed, pointing at the new ones; that way every device learns of the move the usual way.
+ *  Returns the page's id afterwards. */
+export function sharePage(id: string, access: 'none' | 'view' | 'edit'): string {
+  const root = state.pages[id]
+  if (!root) return id
+  const tree = treeOf(id)
+  const to: Space = access === 'none' ? '' : 'shared'
+  const now = Date.now()
+  const me = state.user
+  const pages = { ...state.pages }
+  const dirty = new Set(state.dirty)
+  const mark = (p: Page) => (to
+    ? { ...p, space: 'shared' as const, access: access as 'view' | 'edit', owner: p.owner ?? me?.id, ownerName: p.ownerName ?? me?.name }
+    : { ...p, space: undefined, access: undefined, owner: undefined, ownerName: undefined })
+  // For everyone to edit it leaves its owner's own list; taken back, it returns to it.
+  const upSpace = root.parentId ? spaceOf(pages[root.parentId]) : to
+  const parentId = access === 'edit' ? (upSpace === 'shared' ? root.parentId : null) : access === 'none' && upSpace === 'shared' ? null : root.parentId
+  if (spaceOf(root) === to) {
+    for (const p of tree) { pages[p.id] = { ...mark(p), parentId: p.id === id ? parentId : p.parentId, updatedAt: now }; dirty.add(p.id) }
+    setState({ pages, dirty: [...dirty] })
+    editListeners.forEach((l) => l())
+    return id
+  }
+  const fresh = new Map(tree.map((p) => [p.id, uid()]))
+  for (const p of tree) {
+    const nid = fresh.get(p.id)!
+    pages[nid] = {
+      ...mark(p), id: nid, seed: undefined, updatedAt: now,
+      parentId: p.id === id ? parentId : fresh.get(p.parentId!) ?? p.parentId,
+      blocks: p.blocks.map((b) => (b.ref && fresh.has(b.ref) ? { ...b, ref: fresh.get(b.ref) } : b)),
+    }
+    pages[p.id] = { ...p, deleted: true, movedTo: nid, favorite: false, updatedAt: now }
+    dirty.add(nid); dirty.add(p.id)
+  }
+  // A page that lists the moved one as a sub-page keeps pointing at it.
+  for (const p of Object.values(pages)) {
+    if (p.deleted || fresh.has(p.id) || !p.blocks.some((b) => b.ref && fresh.has(b.ref))) continue
+    pages[p.id] = { ...p, blocks: p.blocks.map((b) => (b.ref && fresh.has(b.ref) ? { ...b, ref: fresh.get(b.ref), updatedAt: now } : b)), updatedAt: now }
+    dirty.add(p.id)
+  }
+  setState({ pages, dirty: [...dirty] })
+  editListeners.forEach((l) => l())
+  return fresh.get(id)!
+}
 export const sectionsOf = (pages: Record<string, Page>) =>
   Object.values(pages)
     .filter((p) => !p.deleted && p.kind === 'section')

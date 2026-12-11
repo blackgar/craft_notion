@@ -7,7 +7,7 @@
 // one simply takes the new text; a device that typed something else meanwhile merges the two (merge.ts).
 import { sanitize } from './inline'
 import { merge3 } from './merge'
-import { Block, Page, Relay, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, typingState } from './store'
+import { Block, Page, Relay, Space, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, spaceOf, typingState } from './store'
 import { syncNow } from './github'
 
 const MAX = 180_000 // characters in one message; anything larger is left to the regular GitHub sync
@@ -125,10 +125,15 @@ export function makePeer() {
   return { learn, diff, apply, applyWhole, retry }
 }
 
-let stop: (() => void) | null = null
-let current = ''
+const stop: Record<Space, (() => void) | null> = { '': null, shared: null }
+const current: Record<Space, string> = { '': '', shared: '' }
+const lives: Record<Space, boolean> = { '': false, shared: false }
+const composed: Record<Space, (() => void) | null> = { '': null, shared: null }
+const showLive = () => setState({ live: lives[''] || lives.shared })
 
-async function start(relay: Relay) {
+/** One connection per repository: its pages only. */
+async function start(relay: Relay, sp: Space) {
+  const mine = (p?: Page | null) => !!p && spaceOf(p) === sp
   const { createClient } = await import('@supabase/supabase-js')
   const { key, room } = await keys(relay.secret)
   const client = createClient(relay.url, relay.key, { auth: { persistSession: false, autoRefreshToken: false }, realtime: { params: { eventsPerSecond: 30 } } })
@@ -147,7 +152,7 @@ async function start(relay: Relay) {
     last = Date.now()
     if (!live) return
     for (const p of Object.values(getState().pages)) {
-      if (p.seed) continue
+      if (p.seed || !mine(p)) continue
       const d = peer.diff(p)
       if (d) post('d', d)
     }
@@ -156,40 +161,45 @@ async function start(relay: Relay) {
   for (const p of Object.values(getState().pages)) peer.learn(p)
   // The first change after a pause goes out at once; while typing goes on, at most one message every 50 ms.
   const off = onEdit(() => { timer ??= window.setTimeout(flush, Math.max(0, 50 - (Date.now() - last))) })
-  typingState.onComposed = () => { peer.retry(); flush() }
+  composed[sp] = () => { peer.retry(); flush() }
+  typingState.onComposed = () => { composed['']?.(); composed.shared?.() }
   channel.on('broadcast', { event: 'd' }, async ({ payload }) => {
     const d = await open<Delta>(payload)
-    if (d && peer.apply(d) === 'need') post('need', { id: d.id })
+    if (d && (d.meta.space ?? '') === sp && peer.apply(d) === 'need') post('need', { id: d.id })
   })
   channel.on('broadcast', { event: 'need' }, async ({ payload }) => {
     const q = await open<{ id: string }>(payload)
     const p = q && getState().pages[q.id]
-    if (p && !p.seed) post('page', p)
+    if (p && !p.seed && mine(p)) post('page', p)
   })
   channel.on('broadcast', { event: 'page' }, async ({ payload }) => {
     const p = await open<Page>(payload)
-    if (p) peer.applyWhole(normalizePage({ ...p, removed: p.removed ?? {} }))
+    if (p) peer.applyWhole(normalizePage({ ...p, removed: p.removed ?? {}, space: sp || undefined }))
   })
   channel.subscribe((status) => {
     live = status === 'SUBSCRIBED'
-    setState({ live })
+    lives[sp] = live
+    showLive()
     if (live) syncNow('poll') // catch up on whatever was missed while away
   })
   // A free project is paused after a week without requests; one small request per start counts as use.
   fetch(`${relay.url}/rest/v1/`, { headers: { apikey: relay.key } }).catch(() => {})
-  return () => { off(); typingState.onComposed = null; clearTimeout(timer); client.removeChannel(channel); setState({ live: false }) }
+  return () => { off(); composed[sp] = null; clearTimeout(timer); client.removeChannel(channel); lives[sp] = false; showLive() }
 }
 
 /** Follows the settings: connects when a relay is set, reconnects when it changes, disconnects when it is removed. */
 export function startRelay() {
   const check = async () => {
-    const s = getState()
-    const want = s.cfg && s.relay ? JSON.stringify(s.relay) : ''
-    if (want === current) return
-    current = want
-    stop?.()
-    stop = null
-    if (want) try { stop = await start(s.relay!) } catch { setState({ live: false }) }
+    for (const sp of ['', 'shared'] as Space[]) {
+      const s = getState()
+      const relay = sp ? (s.shared ? s.sharedRelay : null) : s.cfg ? s.relay : null
+      const want = relay ? JSON.stringify(relay) : ''
+      if (want === current[sp]) continue
+      current[sp] = want
+      stop[sp]?.()
+      stop[sp] = null
+      if (relay) try { stop[sp] = await start(relay, sp) } catch { lives[sp] = false; showLive() }
+    }
   }
   setInterval(check, 1000)
   check()

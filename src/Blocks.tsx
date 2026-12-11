@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { fileUrl, storeFile } from './github'
+import type { Space } from './store'
 import { useLayer, usePlace } from './layers'
 import { sanitize } from './inline'
 import { Block, Comment, Database, DbProp, DbRow, Page, uid } from './store'
@@ -9,6 +10,8 @@ type Props = { b: Block; patch: Patch; readOnly?: boolean }
 
 /** Turns a `gh:files/…` attachment into an address the browser can load. A shared page supplies its own. */
 export const FileCtx = createContext<(src: string) => Promise<string>>(fileUrl)
+/** Which repository the page being shown is kept in: new attachments go there. */
+export const SpaceCtx = createContext<Space>('')
 function useSrc(src?: string): [string, string] {
   const resolve = useContext(FileCtx)
   const [url, setUrl] = useState(src && !src.startsWith('gh:') ? src : '')
@@ -506,6 +509,7 @@ export function Media({ b, patch, readOnly }: Props) {
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState('')
   const [src, err] = useSrc(b.src)
+  const space = useContext(SpaceCtx)
   const info = MEDIA_INFO[b.type]
   if (!b.src) {
     if (readOnly) return null
@@ -513,7 +517,7 @@ export function Media({ b, patch, readOnly }: Props) {
     const add = () => patch({ src: url.trim(), name: undefined, size: undefined })
     const upload = async (f: File) => {
       setBusy('저장하는 중…')
-      try { patch(b.type === 'image' ? { src: await shrinkImage(f) } : await storeFile(f)); setBusy('') }
+      try { patch(b.type === 'image' ? { src: await shrinkImage(f) } : await storeFile(f, space)); setBusy('') }
       catch (e) { setBusy(e instanceof Error ? e.message : String(e)) }
     }
     return (

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileCtx } from './Blocks'
+import { passwordProblem, saveConnection, deviceConnection, sendReset, setPassword, signIn, signOut, unsent } from './auth'
+import { FileCtx, SpaceCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
-import { connect, disconnect, fetchShared, invite, linkCode, readLink, saveRelay, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
+import { connect, disconnect, fetchShared, fileUrl, invite, linkCode, readLink, repoName, saveRelay, share, sharedFileUrl, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
 import { useLayer, usePlace } from './layers'
-import { Page, appBase, childrenOf, createPage, createSection, deletePage, deleteSection, duplicatePage, isPage, movePage, restorePage, sectionsOf, toast, updatePage, useStore } from './store'
+import { Page, appBase, childrenOf, createPage, createSection, deletePage, deleteSection, duplicatePage, getState, isPage, movePage, readOnly, restorePage, rootsOf, sectionsOf, spaceOf, toast, updatePage, useStore } from './store'
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -18,7 +19,13 @@ function useHash() {
 export function App() {
   const hash = useHash()
   const shared = /^#\/s\/([^/]+)\/([^/]+)\/([0-9a-f]+)$/.exec(hash)
+  const auth = useStore((s) => s.auth)
   if (shared) return <SharedPage owner={shared[1]} repo={shared[2]} shareId={shared[3]} />
+  if (auth === '') return null
+  if (auth === 'out') return <Login />
+  if (auth === 'opening') return <Card title="노트를 불러오는 중…"><p className="muted">잠시만 기다려 주세요.</p></Card>
+  if (auth === 'recover') return <NewPassword />
+  if (auth === 'setup' && !hash.startsWith('#/link/')) return <Setup />
   if (hash.startsWith('#/link/')) return <LinkDevice code={hash} />
   const m = /^#\/p\/([0-9a-f]+)(?:\?b=([0-9a-f]+))?$/.exec(hash)
   return <Workspace pageId={m?.[1]} blockId={m?.[2]} />
@@ -34,9 +41,15 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
   useEffect(() => localStorage.setItem('nav-hidden', navHidden ? '1' : '0'), [navHidden])
   const page = pageId && pages[pageId] && isPage(pages[pageId]) ? pages[pageId] : undefined
 
+  const me = useStore((s) => s.user?.id)
+  const hasShared = useStore((s) => !!s.shared)
+  const ro = !!page && readOnly(page, me)
   useEffect(() => {
     if (!loaded || page) return
-    const first = childrenOf(pages, null)[0]
+    // A page that moved to or from the shared pages is found under its new id.
+    const gone = pageId ? pages[pageId] : undefined
+    if (gone?.movedTo && pages[gone.movedTo] && isPage(pages[gone.movedTo])) { location.replace(`#/p/${gone.movedTo}`); return }
+    const first = rootsOf(pages, 'mine', me)[0] ?? childrenOf(pages, null)[0]
     location.hash = `#/p/${first ? first.id : createPage(null)}`
   }, [loaded, page, pages])
   useEffect(() => { setNavOpen(false); setMore(false) }, [pageId])
@@ -83,10 +96,26 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
               ))}
             </>
           )}
-          <Section pages={pages} current={pageId} onTrash={trash} />
+          <Section pages={pages} current={pageId} onTrash={trash} items={rootsOf(pages, 'mine', me)} />
           {sectionsOf(pages).map((s) => (
             <Section key={s.id} section={s} pages={pages} current={pageId} onTrash={trash} naming={naming === s.id} setNaming={(on) => setNaming(on ? s.id : null)} />
           ))}
+          {hasShared && (
+            <>
+              <div className="side-label section">
+                <span className="name" title="두 사람이 함께 보고 고치는 페이지">공유 페이지</span>
+                <button title="공유 페이지에 새 페이지" aria-label="공유 페이지에 새 페이지" onClick={() => (location.hash = `#/p/${createPage(null, 'shared')}`)}>＋</button>
+              </div>
+              <Tree parentId={null} items={rootsOf(pages, 'shared', me)} pages={pages} current={pageId} depth={0} onTrash={trash} />
+              {rootsOf(pages, 'shared', me).length === 0 && <div className="side-empty">페이지가 없어요</div>}
+            </>
+          )}
+          {rootsOf(pages, 'theirs', me).length > 0 && (
+            <>
+              <div className="side-label section"><span className="name" title="상대가 보기만 허용한 페이지">받은 페이지 · 보기 전용</span></div>
+              <Tree parentId={null} items={rootsOf(pages, 'theirs', me)} pages={pages} current={pageId} depth={0} onTrash={trash} />
+            </>
+          )}
         </nav>
         <button className="side-btn" onClick={() => setPanel('trash')}>🗑 휴지통</button>
         <div className="side-foot">
@@ -103,6 +132,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
               <span key={p.id}>{i > 0 && ' / '}<a href={`#/p/${p.id}`}>{p.icon} {p.title || '새 페이지'}</a></span>
             ))}
           </div>
+          {page?.space && <span className="chip" title={page.ownerName ? `${page.ownerName}님이 공유` : undefined}>{page.access === 'view' ? (ro ? '보기 전용' : '공유 · 보기만') : '공유 · 함께 편집'}</span>}
           <SyncBadge />
           {page && <button className="primary" onClick={() => setPanel('share')}>공유</button>}
           {page && <button title="즐겨찾기" aria-label="즐겨찾기" onClick={() => updatePage(page.id, (p) => ({ ...p, favorite: !p.favorite }))}>{page.favorite ? '★' : '☆'}</button>}
@@ -114,17 +144,21 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
                   <button onClick={() => { navigator.clipboard.writeText(`${appBase()}#/p/${page.id}`); toast('링크를 복사했어요') }}><span>🔗 링크 복사</span></button>
                   <button onClick={() => { const id = duplicatePage(page.id); if (id) location.hash = `#/p/${id}` }}><span>⧉ 복제</span></button>
                   <button onClick={() => navigator.clipboard.writeText([page.title, ...page.blocks.map((x) => x.text.replace(/<[^>]+>/g, ''))].join('\n'))}><span>⎘ 페이지 내용 복사</span></button>
-                  <button onClick={() => setPanel('move')}><span>↪ 옮기기</span></button>
+                  {!ro && <button onClick={() => setPanel('move')}><span>↪ 옮기기</span></button>}
                   <button onClick={() => updatePage(page.id, (p) => ({ ...p, wide: !p.wide }))}><span>↔ 전체 너비</span><small>{page.wide ? '켜짐' : '꺼짐'}</small></button>
-                  <button onClick={() => updatePage(page.id, (p) => ({ ...p, locked: !p.locked }))}><span>🔒 페이지 잠금</span><small>{page.locked ? '켜짐' : '꺼짐'}</small></button>
-                  <button className="danger" onClick={() => trash(page)}><span>🗑 휴지통으로 이동</span></button>
+                  {!ro && <button onClick={() => updatePage(page.id, (p) => ({ ...p, locked: !p.locked }))}><span>🔒 페이지 잠금</span><small>{page.locked ? '켜짐' : '꺼짐'}</small></button>}
+                  {!ro && <button className="danger" onClick={() => trash(page)}><span>🗑 휴지통으로 이동</span></button>}
                   <div className="menu-label">글자 수 {page.blocks.reduce((n, x) => n + x.text.replace(/<[^>]+>/g, '').length, 0).toLocaleString()} · 마지막 수정 {new Date(page.updatedAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
                 </div>
               )}
             </div>
           )}
         </header>
-        {page && <Editor key={page.id} page={page} focusBlock={blockId} />}
+        {page && (
+          <SpaceCtx.Provider value={spaceOf(page)}><FileCtx.Provider value={page.space ? sharedFileUrl : fileUrl}>
+            <Editor key={page.id} page={ro ? { ...page, locked: true } : page} focusBlock={blockId} />
+          </FileCtx.Provider></SpaceCtx.Provider>
+        )}
       </main>
       {panel === 'settings' && <Settings onClose={() => setPanel(null)} />}
       {panel === 'help' && <Help onClose={() => setPanel(null)} />}
@@ -141,7 +175,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
 let draggedPage = ''
 
 /** One named group of pages in the sidebar. Without `section` it is the first, built-in group. */
-function Section(props: { section?: Page; pages: Record<string, Page>; current?: string; onTrash: (p: Page) => void; naming?: boolean; setNaming?: (on: boolean) => void }) {
+function Section(props: { section?: Page; items?: Page[]; pages: Record<string, Page>; current?: string; onTrash: (p: Page) => void; naming?: boolean; setNaming?: (on: boolean) => void }) {
   const { section: s, pages } = props
   const id = s?.id ?? null
   const [over, setOver] = useState(false)
@@ -156,7 +190,13 @@ function Section(props: { section?: Page; pages: Record<string, Page>; current?:
         className={`side-label section${over ? ' drop-in' : ''}`}
         onDragOver={(e) => { if (!draggedPage) return; e.preventDefault(); if (!over) setOver(true) }}
         onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); if (draggedPage) movePage(draggedPage, id); draggedPage = ''; setOver(false) }}
+        onDrop={(e) => {
+          e.preventDefault()
+          const d = pages[draggedPage]
+          if (d?.space && d.access !== 'view') toast('함께 편집하는 페이지는 공유 페이지에 있어요. 개인 목록으로 가져오려면 공유 창에서 공유를 꺼 주세요.')
+          else if (d) movePage(d.id, id)
+          draggedPage = ''; setOver(false)
+        }}
       >
         {s && props.naming ? (
           <input
@@ -183,19 +223,19 @@ function Section(props: { section?: Page; pages: Record<string, Page>; current?:
         )}
         <button title={`${name}에 새 페이지`} aria-label={`${name}에 새 페이지`} onClick={() => (location.hash = `#/p/${createPage(id)}`)}>＋</button>
       </div>
-      <Tree parentId={id} pages={pages} current={props.current} depth={0} onTrash={props.onTrash} />
+      <Tree parentId={id} items={props.items} pages={pages} current={props.current} depth={0} onTrash={props.onTrash} />
       {s && childrenOf(pages, s.id).length === 0 && <div className="side-empty">페이지가 없어요</div>}
     </>
   )
 }
 
-function Tree(props: { parentId: string | null; pages: Record<string, Page>; current?: string; depth: number; onTrash: (p: Page) => void }) {
+function Tree(props: { parentId: string | null; items?: Page[]; pages: Record<string, Page>; current?: string; depth: number; onTrash: (p: Page) => void }) {
   const { pages, current, depth } = props
   const [closed, setClosed] = useState<Record<string, boolean>>({})
   const [over, setOver] = useState<{ id: string; zone: 'before' | 'in' | 'after' } | null>(null)
   return (
     <>
-      {childrenOf(pages, props.parentId).map((p) => {
+      {(props.items ?? childrenOf(pages, props.parentId)).map((p) => {
         const kids = childrenOf(pages, p.id).length > 0
         return (
           <div key={p.id}>
@@ -216,7 +256,11 @@ function Tree(props: { parentId: string | null; pages: Record<string, Page>; cur
               onDragLeave={() => setOver(null)}
               onDrop={(e) => {
                 e.preventDefault()
-                if (draggedPage && over) over.zone === 'in' ? movePage(draggedPage, p.id) : movePage(draggedPage, p.parentId, { id: p.id, after: over.zone === 'after' })
+                const d = pages[draggedPage]
+                const into = over?.zone === 'in' ? p : p.parentId ? pages[p.parentId] : undefined
+                // A page keeps how it is shared when it moves: it can only go next to or into pages shared the same way.
+                if (d && over && (spaceOf(d) !== spaceOf(p) || (d.access ?? '') !== (p.access ?? '') || (into && spaceOf(into) !== spaceOf(d)))) toast('공유 상태가 다른 페이지 사이로는 끌어서 옮길 수 없어요. 공유 창에서 바꿔 주세요.')
+                else if (d && over) over.zone === 'in' ? movePage(d.id, p.id) : movePage(d.id, p.parentId, { id: p.id, after: over.zone === 'after' })
                 draggedPage = ''
                 setOver(null)
               }}
@@ -234,7 +278,7 @@ function Tree(props: { parentId: string | null; pages: Record<string, Page>; cur
                   location.hash = `#/p/${id}`
                 }}
               >＋</button>
-              <button className="hover" title="휴지통으로 이동" onClick={() => props.onTrash(p)}>🗑</button>
+              {!readOnly(p) && <button className="hover" title="휴지통으로 이동" onClick={() => props.onTrash(p)}>🗑</button>}
             </div>
             {kids && !closed[p.id] && <Tree parentId={p.id} pages={pages} current={current} depth={depth + 1} onTrash={props.onTrash} />}
           </div>
@@ -274,13 +318,14 @@ function Search({ pages, onClose }: { pages: Record<string, Page>; onClose: () =
 /** Picks a new parent for a page. A page can't go under itself or its own sub-pages. */
 function Move({ page, pages, onClose }: { page: Page; pages: Record<string, Page>; onClose: () => void }) {
   const under = (p: Page): boolean => p.id === page.id || (!!p.parentId && !!pages[p.parentId] && under(pages[p.parentId]))
-  const list = Object.values(pages).filter((p) => isPage(p) && !under(p)).sort((a, b) => a.title.localeCompare(b.title, 'ko'))
+  const kept = page.space === 'shared' && page.access !== 'view'
+  const list = Object.values(pages).filter((p) => isPage(p) && !under(p) && spaceOf(p) === spaceOf(page) && (p.access ?? '') === (page.access ?? '')).sort((a, b) => a.title.localeCompare(b.title, 'ko'))
   const go = (parentId: string | null) => { updatePage(page.id, (p) => ({ ...p, parentId })); onClose() }
   return (
     <Modal title="옮길 위치 선택" onClose={onClose}>
       <div className="results">
-        <a onClick={() => go(null)}><b>🏠 개인 페이지</b></a>
-        {sectionsOf(pages).map((s) => <a key={s.id} onClick={() => go(s.id)}><b>🗂 {s.title || '새 분류'}</b></a>)}
+        <a onClick={() => go(null)}><b>{kept ? '👥 공유 페이지' : '🏠 개인 페이지'}</b></a>
+        {!kept && sectionsOf(pages).map((s) => <a key={s.id} onClick={() => go(s.id)}><b>🗂 {s.title || '새 분류'}</b></a>)}
         {list.map((p) => <a key={p.id} onClick={() => go(p.id)}><b>{p.icon || '📄'} {p.title || '새 페이지'}</b></a>)}
       </div>
     </Modal>
@@ -388,12 +433,28 @@ function Settings({ onClose }: { onClose: () => void }) {
   const [repo, setRepo] = useState('notes-data')
   const [who, setWho] = useState('')
   const [canEdit, setCanEdit] = useState(true)
+  const shared = useStore((s) => s.shared)
+  const auth = useStore((s) => s.auth)
+  const [sharedRepo, setSharedRepo] = useState('')
   const a = useAction()
   return (
     <Modal title="설정" onClose={onClose}>
+      {auth === 'in' && <Account />}
       {cfg ? (
         <>
+          {auth === 'in' && <h3>저장소</h3>}
           <p><b>{cfg.login}</b> 계정으로 <b>{cfg.owner}/{cfg.repo}</b> 저장소에 연결돼 있어요.</p>
+          {shared
+            ? <p>공유 페이지는 <b>{shared.owner}/{shared.repo}</b> 저장소에 있어요.</p>
+            : (
+              <>
+                <p className="muted">함께 쓰는 저장소를 연결하면 '공유 페이지'가 생겨요. 두 사람의 토큰이 모두 이 저장소에 쓸 수 있어야 해요.</p>
+                <div className="line">
+                  <input placeholder="공유 저장소 (예: notes-shared)" value={sharedRepo} onChange={(e) => setSharedRepo(e.target.value)} />
+                  <button className="primary" disabled={a.busy || !sharedRepo.trim()} onClick={() => a.run(async () => { await linkUp({ token: cfg.token, repo: repoName(cfg), shared: sharedRepo }); return '공유 저장소를 연결했어요.' })}>연결</button>
+                </div>
+              </>
+            )}
           <h3>사용자 초대</h3>
           <p className="muted">GitHub 사용자를 이 워크스페이스 저장소의 협업자로 추가해요. 초대받은 사람은 자기 토큰으로 <code>{cfg.owner}/{cfg.repo}</code>를 입력해 연결하면 돼요.</p>
           <div className="line">
@@ -406,8 +467,8 @@ function Settings({ onClose }: { onClose: () => void }) {
           <h3>다른 기기 연결</h3>
           <p className="muted">다른 기기의 Blocknotes에서 설정 → 'QR 코드로 연결'을 눌러 이 코드를 찍으면 토큰을 다시 넣지 않아도 돼요.</p>
           <QrCode text={linkCode(cfg)} />
-          <h3>연결 끊기</h3>
-          <button onClick={() => { disconnect(); onClose() }}>이 기기에서 연결 끊기</button>
+          {auth !== 'in' && <><h3>연결 끊기</h3>
+          <button onClick={() => { disconnect(); onClose() }}>이 기기에서 연결 끊기</button></>}
         </>
       ) : (
         <>
@@ -419,12 +480,13 @@ function Settings({ onClose }: { onClose: () => void }) {
           </ol>
           <label className="field">토큰<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
           <label className="field">저장소<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
-          <button className="primary" disabled={a.busy || !token || !repo} onClick={() => a.run(async () => { await connect(token.trim(), repo); return '연결했어요.' })}>
+          <label className="field">공유 저장소 (선택)<input placeholder="함께 쓰는 저장소가 있을 때만" value={sharedRepo} onChange={(e) => setSharedRepo(e.target.value)} /></label>
+          <button className="primary" disabled={a.busy || !token || !repo} onClick={() => a.run(async () => { await linkUp({ token: token.trim(), repo, shared: sharedRepo }); return '연결했어요.' })}>
             {a.busy ? '연결 중…' : '연결'}
           </button>
           <p className="muted">토큰은 이 기기의 브라우저 저장소에만 보관돼요.</p>
           <h3>이미 연결한 기기가 있다면</h3>
-          <Scanner busy={a.busy} onRead={(l) => a.run(async () => { await connect(l.token, l.repo); return '연결했어요.' })} />
+          <Scanner busy={a.busy} onRead={(l) => a.run(async () => { await linkUp(l); return '연결했어요.' })} />
         </>
       )}
       {a.note && <p className="note">{a.note}</p>}
@@ -481,7 +543,7 @@ function QrCode({ text }: { text: string }) {
 }
 
 /** Reads a connection code with the camera. */
-function Scanner({ busy, onRead }: { busy: boolean; onRead: (l: { token: string; repo: string }) => void }) {
+function Scanner({ busy, onRead }: { busy: boolean; onRead: (l: { token: string; repo: string; shared?: string }) => void }) {
   const [on, setOn] = useState(false)
   const [err, setErr] = useState('')
   const video = useRef<HTMLVideoElement | null>(null)
@@ -529,6 +591,126 @@ function Scanner({ busy, onRead }: { busy: boolean; onRead: (l: { token: string;
 }
 
 /** Opened from a connection code read by the phone's own camera app. */
+/** Connects this device. With sign-in on, the connection is also kept (encrypted) for the person's other devices. */
+const linkUp = (l: { token: string; repo: string; shared?: string }) => {
+  const s = getState()
+  return s.auth === 'off' ? connect(l.token, l.repo, l.shared ?? '') : saveConnection(l.token, l.repo, l.shared ?? '', s.user?.name ?? '')
+}
+
+function Card({ title, children }: { title: string; children: React.ReactNode }) {
+  return <div className="auth-screen"><div className="modal"><div className="auth-brand">Blocknotes</div><h2>{title}</h2>{children}</div></div>
+}
+
+function Login() {
+  const [email, setEmail] = useState('')
+  const [password, setPw] = useState('')
+  const [forgot, setForgot] = useState(false)
+  const a = useAction()
+  return (
+    <Card title={forgot ? '비밀번호 재설정' : '로그인'}>
+      <form onSubmit={(e) => {
+        e.preventDefault()
+        a.run(async () => {
+          if (!forgot) return signIn(email, password)
+          await sendReset(email)
+          return '가입된 주소라면 재설정 메일을 보냈어요. 메일의 링크를 이 기기에서 열어 주세요.'
+        })
+      }}>
+        <label className="field">이메일<input type="email" autoComplete="username" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        {!forgot && <label className="field">비밀번호<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPw(e.target.value)} /></label>}
+        <div className="line">
+          <button className="primary" disabled={a.busy}>{a.busy ? '확인 중…' : forgot ? '재설정 메일 받기' : '로그인'}</button>
+          <button type="button" className="link" onClick={() => setForgot(!forgot)}>{forgot ? '로그인으로 돌아가기' : '비밀번호를 잊었어요'}</button>
+        </div>
+      </form>
+      {a.note && <p className="note" role="alert">{a.note}</p>}
+    </Card>
+  )
+}
+
+function NewPassword() {
+  const [p1, setP1] = useState('')
+  const [p2, setP2] = useState('')
+  const a = useAction()
+  const bad = p1 ? passwordProblem(p1) || (p2 && p1 !== p2 ? '두 칸이 서로 달라요.' : '') : ''
+  return (
+    <Card title="새 비밀번호 정하기">
+      <form onSubmit={(e) => { e.preventDefault(); a.run(() => setPassword(p1)) }}>
+        <label className="field">새 비밀번호<input type="password" autoComplete="new-password" required value={p1} onChange={(e) => setP1(e.target.value)} /></label>
+        <label className="field">한 번 더<input type="password" autoComplete="new-password" required value={p2} onChange={(e) => setP2(e.target.value)} /></label>
+        {bad && <p className="muted">{bad}</p>}
+        <button className="primary" disabled={a.busy || !!bad || p1 !== p2 || !p1}>바꾸기</button>
+      </form>
+      <p className="muted">메일로 재설정하면 저장해 둔 연결 정보(GitHub 토큰)는 예전 비밀번호로 잠겨 있어서 다시 넣어야 해요.</p>
+      {a.note && <p className="note" role="alert">{a.note}</p>}
+    </Card>
+  )
+}
+
+/** First sign-in: how this person reaches their notes. */
+function Setup() {
+  const user = useStore((s) => s.user)
+  const [here] = useState(deviceConnection)
+  const [name, setName] = useState(user?.name ?? '')
+  const [token, setToken] = useState('')
+  const [repo, setRepo] = useState(here?.repo ?? '')
+  const [shared, setShared] = useState(here?.shared ?? '')
+  const a = useAction()
+  return (
+    <Card title="연결 설정">
+      <p className="muted"><b>{user?.email}</b>로 로그인했어요. 노트가 저장되는 GitHub 저장소를 한 번만 연결하면, 다음부터는 어느 기기에서든 로그인만 하면 돼요. 연결 정보는 내 비밀번호로 잠근 채 보관돼요.</p>
+      <label className="field">표시 이름<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+      {here && (
+        <p className="note">이 기기는 이미 <b>{here.repo}</b>에 연결돼 있어요.{' '}
+          <button className="primary" disabled={a.busy} onClick={() => a.run(() => saveConnection(here.token, repo || here.repo, shared, name))}>이 연결을 그대로 쓰기</button>
+        </p>
+      )}
+      <label className="field">GitHub 토큰<input type="password" autoComplete="off" placeholder={here ? '바꿀 때만 입력' : ''} value={token} onChange={(e) => setToken(e.target.value)} /></label>
+      <label className="field">개인 저장소<input placeholder="예: notes-data 또는 소유자/저장소" value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
+      <label className="field">공유 저장소<input placeholder="예: 소유자/notes-shared (없으면 비워 두기)" value={shared} onChange={(e) => setShared(e.target.value)} /></label>
+      <div className="line">
+        <button className="primary" disabled={a.busy || !(token || here) || !repo} onClick={() => a.run(() => saveConnection(token || here!.token, repo, shared, name))}>{a.busy ? '연결 중…' : '연결'}</button>
+        <button className="link" onClick={() => signOut()}>로그아웃</button>
+      </div>
+      <h3>이미 연결한 기기가 있다면</h3>
+      <Scanner busy={a.busy} onRead={(l) => a.run(() => saveConnection(l.token, l.repo, l.shared ?? '', name))} />
+      {a.note && <p className="note" role="alert">{a.note}</p>}
+    </Card>
+  )
+}
+
+function Account() {
+  const user = useStore((s) => s.user)
+  const [cur, setCur] = useState('')
+  const [p1, setP1] = useState('')
+  const [open, setOpen] = useState(false)
+  const a = useAction()
+  const bad = p1 ? passwordProblem(p1) : ''
+  return (
+    <>
+      <h3>계정</h3>
+      <p><b>{user?.name}</b> ({user?.email})로 로그인했어요.</p>
+      <div className="line">
+        <button onClick={() => setOpen(!open)}>비밀번호 바꾸기</button>
+        <button disabled={a.busy} onClick={() => {
+          if (!navigator.onLine && unsent() && !confirm('아직 올라가지 않은 내용이 있어요. 지금 로그아웃하면 이 기기에만 있는 내용은 사라져요. 계속할까요?')) return
+          a.run(() => signOut())
+        }}>로그아웃</button>
+      </div>
+      {open && (
+        <form onSubmit={(e) => { e.preventDefault(); a.run(async () => { await setPassword(p1, cur); setCur(''); setP1(''); setOpen(false); return '비밀번호를 바꿨어요. 다른 기기에서는 다시 로그인해야 해요.' }) }}>
+          <label className="field">지금 비밀번호<input type="password" autoComplete="current-password" required value={cur} onChange={(e) => setCur(e.target.value)} /></label>
+          <label className="field">새 비밀번호<input type="password" autoComplete="new-password" required value={p1} onChange={(e) => setP1(e.target.value)} /></label>
+          {bad && <p className="muted">{bad}</p>}
+          <button className="primary" disabled={a.busy || !!bad || !p1 || !cur}>바꾸기</button>
+        </form>
+      )}
+      <p className="muted">로그아웃하면 이 기기에 내려받은 노트와 연결 정보를 모두 지워요.</p>
+      {a.note && <p className="note" role="alert">{a.note}</p>}
+    </>
+  )
+}
+
 function LinkDevice({ code }: { code: string }) {
   const [link] = useState(() => readLink(code))
   const a = useAction()
@@ -542,7 +724,7 @@ function LinkDevice({ code }: { code: string }) {
           <p><b>{link.repo}</b> 워크스페이스에 이 기기를 연결할까요?</p>
           <p className="muted">내가 직접 띄운 QR 코드를 찍은 경우에만 연결하세요. 홈 화면에 추가한 앱은 저장소가 따로라서, 그 앱의 설정에서 'QR 코드로 연결'을 써야 해요.</p>
           <div className="line">
-            <button className="primary" disabled={a.busy} onClick={() => a.run(async () => { await connect(link.token, link.repo); home(); return '연결했어요.' })}>{a.busy ? '연결 중…' : '연결'}</button>
+            <button className="primary" disabled={a.busy} onClick={() => a.run(async () => { await linkUp(link); home(); return '연결했어요.' })}>{a.busy ? '연결 중…' : '연결'}</button>
             <button onClick={home}>취소</button>
           </div>
         </>
@@ -556,9 +738,31 @@ function Share({ page, onClose }: { page: Page; onClose: () => void }) {
   const cfg = useStore((s) => s.cfg)
   const a = useAction()
   const url = cfg && page.shareId ? shareUrl(cfg, page.shareId) : ''
+  const hasShared = useStore((s) => !!s.shared)
+  const me = useStore((s) => s.user?.id)
   if (!cfg) return <Modal title="공유" onClose={onClose}><p>공유하려면 먼저 설정에서 GitHub를 연결하세요.</p></Modal>
+  const now = !page.space ? 'none' : page.access === 'view' ? 'view' : 'edit'
+  const mine = !page.owner || !me || page.owner === me
+  const set = (to: 'none' | 'view' | 'edit') => a.run(async () => {
+    const id = await share(page.id, to)
+    if (id !== page.id) location.replace(`#/p/${id}`)
+    return to === 'none' ? '이제 나만 볼 수 있어요.' : to === 'view' ? '상대가 볼 수 있어요. 고칠 수는 없어요.' : '공유 페이지로 옮겼어요. 이제 둘 다 고칠 수 있어요.'
+  })
   return (
     <Modal title="공유" onClose={onClose}>
+      <h3>함께 쓰는 사람과 공유</h3>
+      {!hasShared ? <p className="muted">설정에서 공유 저장소를 연결하면 쓸 수 있어요.</p> : !mine ? (
+        <p className="muted">{page.ownerName || '상대'}님이 공유한 페이지예요 ({now === 'view' ? '보기만' : '함께 편집'}). 공유 방식은 공유한 사람이 바꿀 수 있어요.</p>
+      ) : (
+        <>
+          <div className="choices" role="radiogroup" aria-label="공유 방식">
+            {([['none', '공유 안 함', '나만 보는 개인 페이지'], ['view', '보기만 허용', '상대가 읽을 수 있고, 내 목록에 그대로 있어요'], ['edit', '편집 허용', '공유 페이지로 옮겨 둘이 함께 고쳐요']] as const).map(([v, t, d]) => (
+              <button key={v} role="radio" aria-checked={now === v} className={now === v ? 'on' : ''} disabled={a.busy || now === v} onClick={() => set(v)}><b>{t}</b><small>{d}</small></button>
+            ))}
+          </div>
+          <p className="muted">하위 페이지와 첨부 파일도 함께 따라가요. 큰 첨부 파일이 있으면 옮겨지는 데 시간이 걸려요.</p>
+        </>
+      )}
       <h3>링크가 있는 누구나 보기</h3>
       <p className="muted">이 페이지의 읽기 전용 사본을 공개 저장소 <code>{cfg.login}/{cfg.publicRepo}</code>에 올려요. 공개 저장소라서 링크를 몰라도 저장소를 뒤지면 찾을 수 있어요. 페이지를 고친 뒤에는 다시 내보내야 반영돼요.</p>
       {url && <div className="line"><input readOnly value={url} onFocus={(e) => e.target.select()} /><button onClick={() => navigator.clipboard.writeText(url)}>복사</button></div>}

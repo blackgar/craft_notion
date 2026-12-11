@@ -1,5 +1,5 @@
 import { get, set } from 'idb-keyval'
-import { Config, Page, Relay, appBase, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, uid } from './store'
+import { Config, Page, Relay, Space, appBase, getState, mergePages, normalizePage, notifyEdit, onEdit, setState, sharePage, spaceOf, treeOf, uid } from './store'
 
 const API = 'https://api.github.com'
 
@@ -39,7 +39,7 @@ async function fail(r: Response, what: string): Promise<never> {
   let msg = ''
   try { msg = (await r.json()).message } catch { /* no body */ }
   const hint = /personal access token/i.test(msg)
-    ? ' 이 토큰에는 필요한 권한이 없어요. Tokens (classic)에서 repo 권한으로 만든 토큰을 써 주세요.'
+    ? ' 이 토큰에는 필요한 권한이 없어요. 이 저장소의 Contents 읽기·쓰기 권한이 있는 토큰인지 확인해 주세요.'
     : ''
   throw new Error(`${what} 실패 (${r.status}${msg ? `: ${msg}` : ''})${hint}`)
 }
@@ -64,39 +64,45 @@ async function ensureRepo(token: string, owner: string, repo: string, isPrivate:
 }
 
 /** `repoInput` is `name` (own repository, created when missing) or `owner/name` (one you were invited to). */
-export async function connect(token: string, repoInput: string): Promise<Config> {
+export async function connect(token: string, repoInput: string, sharedInput = ''): Promise<Config> {
   const u = await gh(token, '/user')
   if (!u.ok) await fail(u, 'GitHub 로그인')
   const login = (await u.json()).login as string
-  const [a, b] = repoInput.trim().split('/')
-  const owner = b ? a : login
-  const repo = b ?? a
-  const info = await ensureRepo(token, owner, repo, true, owner === login)
-  const cfg: Config = { token, login, owner, repo, branch: info.default_branch, publicRepo: `${repo}-public` }
-  treeEtag = ''
+  const open = async (input: string): Promise<Config> => {
+    const [a, b] = input.trim().split('/')
+    const owner = b ? a : login
+    const repo = b ?? a
+    const info = await ensureRepo(token, owner, repo, true, owner === login)
+    return { token, login, owner, repo, branch: info.default_branch, publicRepo: `${repo}-public` }
+  }
+  const cfg = await open(repoInput)
+  const shared = sharedInput.trim() ? await open(sharedInput) : null
+  if (shared && shared.owner === cfg.owner && shared.repo === cfg.repo) throw new Error('공유 저장소는 개인 저장소와 달라야 해요.')
+  eng[''] = newEng(); eng.shared = newEng()
   const mine = Object.values(getState().pages).filter((p) => !p.seed).map((p) => p.id)
-  setState({ cfg, shas: {}, dirty: mine })
+  setState({ cfg, shared, shas: {}, dirty: mine })
   await syncNow()
   return cfg
 }
+export const repoName = (c?: Config | null) => (c ? `${c.owner}/${c.repo}` : '')
 
 /** A link that connects another device to the same workspace. It carries the token, so it is only ever shown as a QR code. */
 export function linkCode(cfg: Config) {
-  const data = btoa(JSON.stringify({ t: cfg.token, r: `${cfg.owner}/${cfg.repo}` })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  const data = btoa(JSON.stringify({ t: cfg.token, r: `${cfg.owner}/${cfg.repo}`, s: repoName(getState().shared) || undefined })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
   return `${appBase()}#/link/${data}`
 }
 /** Reads what `linkCode` wrote: the whole link, or only the part after `#/link/`. */
-export function readLink(text: string): { token: string; repo: string } | null {
+export function readLink(text: string): { token: string; repo: string; shared?: string } | null {
   try {
     const data = (/#\/link\/([\w-]+)/.exec(text)?.[1] ?? text).replace(/-/g, '+').replace(/_/g, '/')
     const o = JSON.parse(atob(data))
-    return typeof o.t === 'string' && typeof o.r === 'string' ? { token: o.t, repo: o.r } : null
+    return typeof o.t === 'string' && typeof o.r === 'string' ? { token: o.t, repo: o.r, shared: typeof o.s === 'string' ? o.s : undefined } : null
   } catch { return null }
 }
 
 /** Saves the live relay's settings into the data repository (or removes them when `relay` is null). */
-export async function saveRelay(relay: Relay | null) {
-  const cfg = getState().cfg
+export async function saveRelay(relay: Relay | null, sp: Space = '') {
+  const cfg = cfgOf(sp)
   if (!cfg) throw new Error('먼저 GitHub를 연결해 주세요.')
   const path = `/repos/${cfg.owner}/${cfg.repo}/contents/relay.json`
   const now = await gh(cfg.token, `${path}?ref=${cfg.branch}`)
@@ -105,13 +111,13 @@ export async function saveRelay(relay: Relay | null) {
     ? await gh(cfg.token, path, { method: 'PUT', body: JSON.stringify({ message: 'update relay.json', content: toB64(JSON.stringify(relay, null, 1)), sha, branch: cfg.branch }) })
     : sha ? await gh(cfg.token, path, { method: 'DELETE', body: JSON.stringify({ message: 'remove relay.json', sha, branch: cfg.branch }) }) : null
   if (r && !r.ok) await fail(r, '실시간 설정 저장')
-  relaySha = relay && r ? ((await r.json()).content.sha as string) : ''
-  setState({ relay })
+  eng[sp].relaySha = relay && r ? ((await r.json()).content.sha as string) : ''
+  setState(sp ? { sharedRelay: relay } : { relay })
 }
 
 export function disconnect() {
-  relaySha = ''
-  setState({ cfg: null, shas: {}, relay: null })
+  eng[''] = newEng(); eng.shared = newEng()
+  setState({ cfg: null, shared: null, shas: {}, relay: null, sharedRelay: null })
 }
 
 async function putFile(cfg: Config, owner: string, repo: string, branch: string | undefined, path: string, text: string, sha?: string) {
@@ -148,27 +154,29 @@ export const PART = 20 * 1024 * 1024
 const partCount = (path: string) => Number(/^files\/[0-9a-f]+\.p(\d+)(?:\.[a-z0-9]+)?$/.exec(path)?.[1] ?? 1)
 const partPaths = (path: string) => (partCount(path) > 1 ? Array.from({ length: partCount(path) }, (_, i) => `${path}.${i}`) : [path])
 
-export async function storeFile(file: File) {
+export async function storeFile(file: File, sp: Space = '') {
   if (file.size >= MAX_FILE) throw new Error('100MB 이상인 파일은 올릴 수 없어요 (GitHub 한도)')
   const ext = (/\.[A-Za-z0-9]{1,8}$/.exec(file.name)?.[0] ?? '').toLowerCase()
   const n = Math.ceil(file.size / PART)
   const path = `files/${uid()}${n > 1 ? `.p${n}` : ''}${ext}`
   await set(`file:${path}`, file)
-  setState({ pendingFiles: [...getState().pendingFiles, ...partPaths(path)] })
+  queue(sp, partPaths(path))
   notifyEdit()
   return { src: `gh:${path}`, name: file.name, size: file.size }
 }
 
-async function fileBlob(path: string): Promise<Blob> {
+async function fileBlob(path: string, sp: Space = ''): Promise<Blob> {
   const local = (await get(`file:${path}`)) as Blob | undefined
   if (local) return local
-  const cfg = getState().cfg
+  let cfg = cfgOf(sp)
   if (!cfg) throw new Error('GitHub에 연결하면 볼 수 있어요')
   const got: Blob[] = []
   for (const part of partPaths(path)) {
-    const r = await gh(cfg.token, `/repos/${cfg.owner}/${cfg.repo}/contents/${part}?ref=${cfg.branch}`, {
-      headers: { Accept: 'application/vnd.github.raw+json' },
-    })
+    const ask = (c: Config) => gh(c.token, `/repos/${c.owner}/${c.repo}/contents/${part}?ref=${c.branch}`, { headers: { Accept: 'application/vnd.github.raw+json' } })
+    let r = await ask(cfg)
+    // A page that has just moved between the two repositories can still have its file in the other one.
+    const other = cfgOf(sp ? '' : 'shared')
+    if (r.status === 404 && !got.length && other) { const o = await ask(other); if (o.ok) { r = o; cfg = other } }
     if (!r.ok) await fail(r, '파일 받기')
     got.push(await r.blob())
   }
@@ -179,12 +187,13 @@ async function fileBlob(path: string): Promise<Blob> {
 
 const urls = new Map<string, string>()
 /** A local address for a `gh:files/…` attachment. */
-export async function fileUrl(src: string) {
+export async function fileUrl(src: string, sp: Space = '') {
   const path = src.slice(3)
   let u = urls.get(path)
-  if (!u) { u = URL.createObjectURL(typed(await fileBlob(path), path)); urls.set(path, u) }
+  if (!u) { u = URL.createObjectURL(typed(await fileBlob(path, sp), path)); urls.set(path, u) }
   return u
 }
+export const sharedFileUrl = (src: string) => fileUrl(src, 'shared')
 /** The same for a published page, read from the public repository without signing in. */
 export const publicFileUrl = (owner: string, repo: string) => async (src: string) => {
   const path = src.slice(3)
@@ -203,15 +212,36 @@ export const publicFileUrl = (owner: string, repo: string) => async (src: string
 }
 
 let running = false
-let treeEtag = ''
-let lastRemote: Record<string, string> = {}
-let relaySha = ''
 let again = false
+/** What is remembered about each of the two repositories between checks. */
+const newEng = () => ({ etag: '', last: {} as Record<string, string>, relaySha: '', relayTried: false })
+const eng: Record<Space, ReturnType<typeof newEng>> = { '': newEng(), shared: newEng() }
+const cfgOf = (sp: Space) => (sp ? getState().shared ?? null : getState().cfg)
+const pendingOf = (sp: Space) => (sp ? getState().pendingShared : getState().pendingFiles)
+const setPending = (sp: Space, list: string[]) => setState(sp ? { pendingShared: list } : { pendingFiles: list })
+const queue = (sp: Space, paths: string[]) => setPending(sp, [...new Set([...pendingOf(sp), ...paths])])
+
+/** Shares a page with the other person, changes how, or takes it back; its attachments go along. */
+export async function share(id: string, access: 'none' | 'view' | 'edit') {
+  const root = getState().pages[id]
+  if (!root) return id
+  const to: Space = access === 'none' ? '' : 'shared'
+  if (to && !getState().shared) throw new Error('공유 저장소가 연결되어 있지 않아요. 설정에서 먼저 연결해 주세요.')
+  const from = spaceOf(root)
+  if (from !== to) {
+    for (const p of treeOf(id)) for (const b of p.blocks) {
+      if (!b.src?.startsWith('gh:')) continue
+      await fileBlob(b.src.slice(3), from) // now also kept on this device, from where it is uploaded again
+      queue(to, partPaths(b.src.slice(3)))
+    }
+  }
+  return sharePage(id, access)
+}
 
 /** `true` skips looking at GitHub first: used right after an edit, so the upload starts at once. `'poll'` is the regular check. */
 export async function syncNow(pushOnly: unknown = false) {
-  const cfg = getState().cfg
-  if (!cfg) return
+  const auth = getState().auth
+  if (!getState().cfg || auth === 'out' || auth === 'recover' || auth === '') return // nothing moves while nobody is signed in
   if (running) { again = true; return }
   if (Date.now() < pauseUntil) {
     const at = new Date(pauseUntil).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
@@ -222,14 +252,18 @@ export async function syncNow(pushOnly: unknown = false) {
   // The badge only changes when something is really sent or received, not on every quiet check.
   const busy = () => { if (getState().sync.status !== 'syncing') setState({ sync: { status: 'syncing', message: '동기화 중', at: Date.now() } }) }
   try {
+   for (const sp of ['', 'shared'] as Space[]) {
+    const cfg = cfgOf(sp)
+    if (!cfg) continue
+    const e = eng[sp]
     const base = `/repos/${cfg.owner}/${cfg.repo}`
-    if (pushOnly !== true || Object.values(getState().pages).some((p) => p.seed)) {
+    if (pushOnly !== true || (!sp && Object.values(getState().pages).some((p) => p.seed))) {
     // A 304 answer (nothing changed) doesn't count against GitHub's hourly request limit.
-    const t = await gh(cfg.token, `${base}/git/trees/${cfg.branch}?recursive=1`, treeEtag ? { headers: { 'If-None-Match': treeEtag } } : {})
+    const t = await gh(cfg.token, `${base}/git/trees/${cfg.branch}?recursive=1`, e.etag ? { headers: { 'If-None-Match': e.etag } } : {})
     let remote: Record<string, string> = {}
-    if (t.status === 304) remote = lastRemote
+    if (t.status === 304) remote = e.last
     else if (t.ok) {
-      treeEtag = t.headers.get('etag') ?? ''
+      e.etag = t.headers.get('etag') ?? ''
       let found = ''
       for (const e of (await t.json()).tree as { path: string; sha: string; type: string }[]) {
         const m = /^pages\/([0-9a-f]+)\.json$/.exec(e.path)
@@ -237,23 +271,20 @@ export async function syncNow(pushOnly: unknown = false) {
         if (e.path === 'relay.json') found = e.sha
       }
       // The live relay's settings travel with the workspace, so they are entered on one device only.
-      if (found !== relaySha) {
+      if (found !== e.relaySha) {
         const r = found ? await gh(cfg.token, `${base}/contents/relay.json?ref=${cfg.branch}`, { headers: { Accept: 'application/vnd.github.raw+json' } }) : null
         const relay = r?.ok ? ((await r.json()) as Relay) : null
-        if (!found || (relay?.url && relay.key && relay.secret)) { relaySha = found; setState({ relay: found ? relay : null }) }
+        if (!found || (relay?.url && relay.key && relay.secret)) { e.relaySha = found; setState(sp ? { sharedRelay: found ? relay : null } : { relay: found ? relay : null }) }
+      }
+      // With sign-in on, the same service passes changes on live: set up once per repository, by whoever gets there first.
+      const svc = getState().authCfg
+      if (!found && svc && !e.relayTried) {
+        e.relayTried = true
+        const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+        try { await saveRelay({ url: svc.url, key: svc.key, secret: key }, sp) } catch { /* the other device was first; picked up on the next check */ }
       }
     } else if (t.status !== 404 && t.status !== 409) await fail(t, '목록 받기')
-    lastRemote = remote
-
-    // The welcome page of a new device: dropped when the workspace already has pages, uploaded when it is empty.
-    const seeds = Object.values(getState().pages).filter((p) => p.seed)
-    if (seeds.length) {
-      const s = getState()
-      const pages = { ...s.pages }
-      const hasRemote = Object.keys(remote).length > 0
-      for (const p of seeds) hasRemote ? delete pages[p.id] : (pages[p.id] = { ...p, seed: undefined })
-      setState({ pages, dirty: hasRemote ? s.dirty : [...new Set([...s.dirty, ...seeds.map((p) => p.id)])] })
-    }
+    e.last = remote
 
     // Download what changed on GitHub, all at once.
     const changed = Object.entries(remote).filter(([id, sha]) => getState().shas[id] !== sha && !replaced[id]?.has(sha))
@@ -263,7 +294,7 @@ export async function syncNow(pushOnly: unknown = false) {
         headers: { Accept: 'application/vnd.github.raw+json' },
       })
       if (!r.ok) await fail(r, '내려받기')
-      const theirs = normalizePage({ removed: {}, ...(await r.json()) } as Page)
+      const theirs = normalizePage({ removed: {}, ...(await r.json()), space: sp || undefined } as Page)
       const s = getState()
       const mine = s.pages[id]
       const isDirty = s.dirty.includes(id)
@@ -271,14 +302,25 @@ export async function syncNow(pushOnly: unknown = false) {
       const page = mine && (isDirty || mine.updatedAt > theirs.updatedAt) ? mergePages(mine, theirs) : theirs
       setState({ pages: { ...s.pages, [id]: page }, shas: { ...s.shas, [id]: sha } })
     }))
+
+    // The welcome page of a new device: dropped when the workspace already has pages, uploaded when it is empty.
+    const seeds = sp ? [] : Object.values(getState().pages).filter((p) => p.seed)
+    if (seeds.length) {
+      const s = getState()
+      const pages = { ...s.pages }
+      const hasRemote = Object.keys(remote).length > 0
+      for (const p of seeds) hasRemote ? delete pages[p.id] : (pages[p.id] = { ...p, seed: undefined })
+      setState({ pages, dirty: hasRemote ? s.dirty : [...new Set([...s.dirty, ...seeds.map((p) => p.id)])] })
+    }
     }
 
     // Attachments go first, so a page never points at a file that isn't there yet.
     const hold = pushOnly === 'poll' && typing
     if (!hold) {
-    if (getState().pendingFiles.length || getState().dirty.length) busy()
+    const here = (id: string) => spaceOf(getState().pages[id]) === sp
+    if (pendingOf(sp).length || getState().dirty.some(here)) busy()
     // One upload per round, so that pages keep syncing between the parts of a large file.
-    for (const path of getState().pendingFiles.slice(0, 1)) {
+    for (const path of pendingOf(sp).slice(0, 1)) {
       const part = /^(.+\.p\d+(?:\.[a-z0-9]+)?)\.(\d+)$/.exec(path)
       const whole = (await get(`file:${part ? part[1] : path}`)) as Blob | undefined
       const blob = whole && part ? whole.slice(Number(part[2]) * PART, (Number(part[2]) + 1) * PART) : whole
@@ -289,17 +331,17 @@ export async function syncNow(pushOnly: unknown = false) {
         })
         if (!r.ok && r.status !== 422) await fail(r, '파일 올리기') // 422: already there
       }
-      setState({ pendingFiles: getState().pendingFiles.filter((p) => p !== path) })
-      if (getState().pendingFiles.length) again = true
+      setPending(sp, pendingOf(sp).filter((p) => p !== path))
+      if (pendingOf(sp).length) again = true
     }
 
     // Upload what changed here, one file at a time.
-    for (const id of [...getState().dirty]) {
+    for (const id of getState().dirty.filter(here)) {
       const page = getState().pages[id]
       if (!page) continue
       // A page waits for its attachments, so no other device is pointed at a file that is not all there yet.
       const text = JSON.stringify(page, null, 1)
-      if (getState().pendingFiles.some((f) => text.includes(f.replace(/(\.p\d+(?:\.[a-z0-9]+)?)\.\d+$/, '$1')))) { again = true; continue }
+      if (pendingOf(sp).some((f) => text.includes(f.replace(/(\.p\d+(?:\.[a-z0-9]+)?)\.\d+$/, '$1')))) { again = true; continue }
       const before = page.updatedAt
       const old = getState().shas[id]
       const sha = await putFile(cfg, cfg.owner, cfg.repo, cfg.branch, `pages/${id}.json`, text, getState().shas[id])
@@ -311,6 +353,7 @@ export async function syncNow(pushOnly: unknown = false) {
       setState({ shas: { ...s.shas, [id]: sha }, dirty: still ? s.dirty : s.dirty.filter((d) => d !== id) })
     }
     }
+   }
     if (getState().sync.status !== 'idle') setState({ sync: { status: 'idle', message: '동기화됨', at: Date.now() } })
   } catch (e) {
     setState({ sync: { status: 'error', message: e instanceof Error ? e.message : String(e), at: Date.now() } })
@@ -375,7 +418,7 @@ export async function publish(page: Page): Promise<{ url: string; shareId: strin
   // (page comments are left out too: only the fields listed below are copied)
   for (const b of blocks) {
     if (!b.src?.startsWith('gh:')) continue
-    const whole = await fileBlob(b.src.slice(3))
+    const whole = await fileBlob(b.src.slice(3), spaceOf(page))
     const parts = partPaths(b.src.slice(3))
     for (let i = 0; i < parts.length; i++) {
       const r = await gh(cfg.token, `/repos/${cfg.login}/${cfg.publicRepo}/contents/${parts[i]}`, {

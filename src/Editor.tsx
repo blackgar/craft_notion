@@ -262,7 +262,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
   const [rect, setRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const dragged = useRef(false)
   const pages = useStore((s) => s.pages)
-  const author = useStore((s) => s.cfg?.login) ?? '나'
+  const author = useStore((s) => s.user?.name || s.cfg?.login) ?? '나'
   const live = useRef({ sel, blocks: page.blocks, locked: !!page.locked, link: false })
   live.current = { sel, blocks: page.blocks, locked: !!page.locked, link: !!link }
   const blocks = page.blocks
@@ -385,7 +385,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
     for (const f of files) {
       try {
         if (f.type.startsWith('image/')) made.push({ ...newBlock('image'), src: await shrinkImage(f) })
-        else made.push({ ...newBlock(f.type.startsWith('video/') ? 'video' : f.type.startsWith('audio/') ? 'audio' : 'file'), ...(await storeFile(f)) })
+        else made.push({ ...newBlock(f.type.startsWith('video/') ? 'video' : f.type.startsWith('audio/') ? 'audio' : 'file'), ...(await storeFile(f, page.space ?? '')) })
       } catch (err) { toast(`${f.name}: ${err instanceof Error ? err.message : '추가하지 못했어요'}`) }
     }
     if (made.length) change((bs) => { const i = afterId ? bs.findIndex((x) => x.id === afterId) : bs.length - 1; return [...bs.slice(0, i + 1), ...made, ...bs.slice(i + 1)] })
