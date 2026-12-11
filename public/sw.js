@@ -1,6 +1,6 @@
 // Keeps the app itself available offline: files of this site are fetched from the network when possible
 // and from the last saved copy otherwise. Requests to GitHub are never touched.
-const CACHE = 'blocknotes-v1'
+const CACHE = 'blocknotes-v2'
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
 self.addEventListener('fetch', (e) => {

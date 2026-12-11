@@ -39,10 +39,10 @@
   },
   "main": "desktop/main.cjs",
   "description": "Block-based notes that sync through your own GitHub repository",
-  "author": "Blocknotes",
+  "author": "Craft_Notion",
   "build": {
     "appId": "io.github.blackgar.blocknotes",
-    "productName": "Blocknotes",
+    "productName": "Craft_Notion",
     "files": [
       "dist/**",
       "desktop/main.cjs"

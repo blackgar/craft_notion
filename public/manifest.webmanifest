@@ -1,6 +1,6 @@
 {
-  "name": "Blocknotes",
-  "short_name": "Blocknotes",
+  "name": "Craft_Notion",
+  "short_name": "Craft_Notion",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
