@@ -23,23 +23,7 @@ jobs:
             release/*.dmg
             release/*.exe
           if-no-files-found: error
-  android:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 21 }
-      - run: npm ci
-      - run: npm run mobile:sync
-      - run: ./gradlew assembleDebug
-        working-directory: android
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-apk
-          path: android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+  # The Android app has its own workflow: android.yml.
   ios:
     # Only checks that the iPhone app compiles (for the simulator). Putting it on a real iPhone needs Xcode and an Apple ID.
     runs-on: macos-latest

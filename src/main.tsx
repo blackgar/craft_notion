@@ -4,11 +4,23 @@ import { startSync } from './github'
 import { startRelay } from './relay'
 import { load } from './store'
 import { initAuth } from './auth'
+import { closeTop } from './layers'
+import { Capacitor } from '@capacitor/core'
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import '@fontsource-variable/hahmlet'
 import './styles.css'
 
 createRoot(document.getElementById('root')!).render(<App />)
+
+// Android app: the back button (or back gesture) closes the window or menu on top first, then goes to the previous
+// page, and on the first page puts the app in the background instead of quitting it.
+if (Capacitor.getPlatform() === 'android') {
+  import('@capacitor/app').then(({ App: Native }) => Native.addListener('backButton', ({ canGoBack }) => {
+    if (closeTop()) return
+    if (canGoBack) history.back()
+    else Native.minimizeApp()
+  }))
+}
 load().then(() => initAuth()).then(() => { startSync(); startRelay() })
 
 // Offline copy of the app for the installed web app. The desktop and phone apps carry their own files.

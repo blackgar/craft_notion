@@ -27,6 +27,14 @@ function install() {
   }, true)
 }
 
+/** Closes what was opened last, as Esc does. False when nothing is open. (The Android back button uses it.) */
+export function closeTop(): boolean {
+  const l = stack[stack.length - 1]
+  if (!l) return false
+  l.close()
+  return true
+}
+
 /** `el` is the layer's element. `keep` is a selector for what else counts as inside (usually the button that opens it,
  *  so that pressing it again toggles instead of closing and reopening). `outside: false` leaves only Esc. */
 export function useLayer(open: boolean, close: () => void, el: () => Element | null | undefined, opts: { keep?: string; outside?: boolean } = {}) {

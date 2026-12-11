@@ -478,3 +478,9 @@ select { background-color: var(--bg); color: var(--text); }
 .prop-line .val:focus-visible, .name-cell .val:focus-visible { background: var(--hover); border-radius: 4px; }
 /* An empty view names the one thing to do: that button reads as an action, not as more grey text. */
 p.muted > button:not(.link) { color: var(--accent); font-weight: 600; padding: 2px 6px; }
+
+/* Phone toolbar: one row, no scrollbar band; above the keyboard no extra home-indicator padding. */
+.touch-bar { align-items: center; scrollbar-width: none; overscroll-behavior-x: contain; }
+.touch-bar::-webkit-scrollbar { display: none; }
+.touch-bar.over-keys { padding-bottom: 4px; }
+.touch-bar button { height: 40px; min-width: 40px; display: inline-flex; align-items: center; justify-content: center; }

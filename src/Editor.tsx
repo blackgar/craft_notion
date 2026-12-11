@@ -287,14 +287,20 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
   }, [focusBlock])
   const barBlock = useRef('')
   // On a phone: a row of buttons that sits on top of the keyboard while a block is being edited.
-  const [touchBar, setTouchBar] = useState<{ id: string; bottom: number } | null>(null)
+  const [touchBar, setTouchBar] = useState<{ id: string; bottom: number; keys: boolean } | null>(null)
   useEffect(() => {
+    // The tallest view seen is the screen without a keyboard. A view much shorter than it means the keyboard is up,
+    // whether the browser slides the page (bottom > 0) or the app shrinks the whole window (bottom = 0).
+    let tall = 0
     const isTouch = () => matchMedia('(pointer: coarse)').matches || innerWidth <= 720
     const place = () => {
       const a = document.activeElement as HTMLElement | null
       const id = a && root.current?.contains(a) && a.classList.contains('content') ? a.dataset.id : undefined
       const vv = window.visualViewport
-      setTouchBar(id && isTouch() ? { id, bottom: vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0 } : null)
+      const h = vv ? vv.height : innerHeight
+      tall = Math.max(tall, innerHeight, h)
+      const bottom = vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0
+      setTouchBar(id && isTouch() ? { id, bottom, keys: bottom > 0 || h < tall - 120 } : null)
     }
     const later = () => setTimeout(place, 0)
     document.addEventListener('focusin', place)
@@ -1036,7 +1042,8 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
         const keep = (fn: () => void) => ({ onMouseDown: (e: React.MouseEvent) => e.preventDefault(), onClick: fn })
         const stay = () => { focusNext.current = { id: tb.id, offset: caretOffset(els.current.get(tb.id)!) } }
         return (
-          <div className="touch-bar" style={{ bottom: touchBar.bottom }}>
+          // Above the keyboard the bar needs no room for the home indicator: that space is only kept when it sits on the screen edge.
+          <div className={`touch-bar${touchBar.keys ? ' over-keys' : ''}`} style={{ bottom: touchBar.bottom }}>
             <button aria-label="아래에 블록 추가" {...keep(() => insertAfter(tb, { ...newBlock(), indent: tb.indent }))}>＋</button>
             <button aria-label="블록 종류 바꾸기" {...keep(() => setMenu({ kind: 'block', id: tb.id, sub: 'turn' }))}>⇄</button>
             <button aria-label="내어쓰기" {...keep(() => patch(tb.id, { indent: Math.max(0, (tb.indent ?? 0) - 1) }))}>⇤</button>

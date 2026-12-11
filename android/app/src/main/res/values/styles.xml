@@ -17,6 +17,6 @@
 
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">#1C1B19</item>
+        <item name="android:background">#FFFFFF</item>
     </style>
 </resources>
