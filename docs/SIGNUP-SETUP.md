@@ -100,7 +100,7 @@ Supabase에 기본으로 딸린 메일은 프로젝트 팀원 주소로만, 1시
 ### 4-3. 앱 비밀번호 만들기
 
 1. `https://myaccount.google.com/apppasswords` 로 들어가요. 로그인을 한 번 더 요구할 수 있어요.
-2. 앱 이름 칸에 `Blocknotes`처럼 알아볼 이름을 넣고 만들어요.
+2. 앱 이름 칸에 `Craft_Notion`처럼 알아볼 이름을 넣고 **만들기**를 눌러요. 이름은 구분용이라 무엇이든 괜찮아요.
 3. 16자리 비밀번호가 나와요. 이 창을 닫으면 다시 볼 수 없으니, 창을 열어 둔 채로 4-4로 가요.
 
 - 이 비밀번호는 Supabase 화면에만 넣어요. 채팅이나 문서, 저장소에는 적지 않아요.
@@ -115,7 +115,7 @@ Supabase에 기본으로 딸린 메일은 프로젝트 팀원 주소로만, 1시
 | 칸 | 넣을 값 |
 |---|---|
 | 보내는 사람 주소 (Sender email) | 내 Gmail 주소 (다른 주소를 넣으면 Gmail이 거절하거나 바꿔요) |
-| 보내는 사람 이름 (Sender name) | `Blocknotes` |
+| 보내는 사람 이름 (Sender name) | `Craft_Notion` (받는 사람의 메일함에 보이는 이름) |
 | Host | `smtp.gmail.com` |
 | Port | `587` (안 되면 `465`) |
 | Username | 내 Gmail 주소 전체 |
