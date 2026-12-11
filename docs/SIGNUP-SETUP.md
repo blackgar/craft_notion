@@ -3,6 +3,8 @@
 가족·친척이 스스로 가입할 수 있게 하는 설정이에요. 가입은 **초대 명단에 있는 이메일만** 가능하고,
 가입한 사람은 **메일의 확인 링크**를 눌러야 로그인할 수 있어요. `docs/LOGIN-SETUP.md`를 먼저 마친 상태여야 해요.
 
+메뉴 이름은 2026년 12월의 Supabase 공식 문서와 화면을 보고 맞췄어요. 화면이 또 바뀌어 메뉴를 못 찾으면 각 단계에 적힌 주소로 바로 들어가면 돼요.
+
 ## 1. 표와 가입 검사 만들기 (SQL Editor)
 
 맨 아래 줄의 이메일을 **내 로그인 이메일**로 바꾼 뒤 실행해요.
@@ -49,27 +51,39 @@ insert into public.admins select id from auth.users where email = '내이메일@
 
 ## 2. 가입 검사 연결
 
-Authentication → **Hooks** → *Before User Created* → Add hook → 종류 **Postgres** → 함수 `public.hook_invited_only` → 저장.
+왼쪽 메뉴 Authentication → **Auth Hooks** (주소: `https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/hooks`) → **Add hook** → *Before User Created*를 골라요. 열린 창에서:
+
+| 칸 | 넣을 값 |
+|---|---|
+| Enable Before User Created hook | 켜기 |
+| Hook type | **Postgres** |
+| Postgres Schema | `public` |
+| Postgres function | `hook_invited_only` |
+
+그다음 **Create hook**을 눌러요. 필요한 실행 권한은 Supabase가 이때 자동으로 넣어 줘요 (1번 SQL에도 같은 권한이 들어 있어서 겹쳐도 괜찮아요).
+
+Postgres function 목록에 `hook_invited_only`가 안 보이면 1번 SQL이 끝까지 실행되지 않은 거예요. SQL Editor에서 다시 실행한 뒤 이 창을 새로 열어 주세요.
 
 이게 연결되기 전에는 누구나 가입할 수 있으니, **3번보다 먼저** 해 주세요.
 
 ## 3. 가입과 이메일 확인 켜기
 
-Authentication → Sign In / Providers:
+Authentication → **Sign In / Providers** (주소: `https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/providers`):
 
-- **Allow new users to sign up: 켜기** (검사가 명단 밖의 주소를 걸러요)
-- Email → **Confirm email: 켜기**
+- 위쪽의 **Allow new users to sign up: 켜기** (검사가 명단 밖의 주소를 걸러요) → 저장
+- 아래 목록에서 **Email**을 눌러 펼친 뒤 **Confirm email: 켜기** → 저장
 
 ## 4. 메일을 보낼 곳 정하기 (필수)
 
 Supabase에 기본으로 딸린 메일은 프로젝트 팀원 주소로만, 1시간에 2통까지만 보내요. 가족에게 확인 메일을 보내려면
-직접 쓰는 메일 서비스를 연결해야 해요. Authentication → **SMTP Settings** (Emails) → Enable custom SMTP.
+직접 쓰는 메일 서비스를 연결해야 해요. 주소 `https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/smtp`로 들어가서(메뉴에서는 Authentication의 Emails 안 SMTP 설정) 직접 쓰는 SMTP를 켜요.
+켜고 나면 1시간에 30통까지 보낼 수 있고, 한도는 Authentication → **Rate Limits** (`https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/rate-limits`)에서 바꿔요.
 
 가장 간단한 방법은 Gmail이에요.
 
 1. Google 계정 → 보안 → 2단계 인증을 켜요.
 2. Google 계정 → **앱 비밀번호**에서 하나 만들어요 (16자리).
-3. Supabase에 넣어요: Host `smtp.gmail.com`, Port `465`, Username 내 Gmail 주소, Password 앱 비밀번호, Sender email 내 Gmail 주소, Sender name `Blocknotes`.
+3. Supabase에 넣어요: 보내는 사람 주소(Sender email)는 내 Gmail 주소, 보내는 사람 이름(Sender name)은 `Blocknotes`, Host `smtp.gmail.com`, Port `465`, Username 내 Gmail 주소, Password 앱 비밀번호.
 
 앱 비밀번호는 Supabase 화면에만 넣고 다른 곳에는 적지 않아요.
 
@@ -84,5 +98,5 @@ Supabase에 기본으로 딸린 메일은 프로젝트 팀원 주소로만, 1시
 
 - 새 구성원은 자기 개인 페이지 폴더를 따로 받고, "공유 페이지"와 "보기만 허용"한 페이지는 **구성원 모두**에게 보여요. 특정 사람에게만 공유하는 기능은 없어요.
 - 초대 링크의 토큰으로는 저장소 전체를 읽을 수 있어요. 개인 페이지 구분은 앱이 지켜요. 그래서 **`notes-data`만 열 수 있는 토큰**을 쓰는 기기에서 초대 링크를 만들어 주세요.
-- 내보낼 때: 명단에서 빼고, Supabase → Authentication → Users에서 계정을 지우고, GitHub 토큰을 새로 만들어 남은 사람들이 다시 연결해야 완전히 끊겨요.
+- 내보낼 때: 명단에서 빼고, Supabase → Authentication → Users(`https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/users`)에서 계정을 지우고, GitHub 토큰을 새로 만들어 남은 사람들이 다시 연결해야 완전히 끊겨요.
 - 휴대전화 문자 인증은 넣지 않았어요. 문자를 보내 주는 유료 서비스(Twilio 등)와 발신 번호 등록이 필요해요.

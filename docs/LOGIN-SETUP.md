@@ -33,9 +33,9 @@ grant select, insert, update on public.vaults to authenticated;
 
 ## 2. Supabase: 로그인 설정
 
-- Authentication → Sign In / Providers → **Email**: 켜기. **Allow new users to sign up: 끄기** (두 사람 말고는 가입할 수 없게).
-- Authentication → URL Configuration → **Site URL**과 **Redirect URLs**에 `https://blackgar.github.io/craft_notion/` 넣기 (비밀번호 재설정 메일의 링크가 여기로 와요).
-- Authentication → Users → **Add user → Create new user**: 두 사람의 이메일과 비밀번호를 넣고 *Auto Confirm User*를 켜요. 비밀번호는 12자 이상으로.
+- Authentication → Sign In / Providers (`https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/providers`) → **Email**: 켜기. **Allow new users to sign up: 끄기** (두 사람 말고는 가입할 수 없게). 가족·친척이 스스로 가입하게 하려면 끄지 말고 `docs/SIGNUP-SETUP.md`를 따라요.
+- Authentication → URL Configuration (`https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/url-configuration`) → **Site URL**과 **Redirect URLs**에 `https://blackgar.github.io/craft_notion/` 넣기 (비밀번호 재설정 메일의 링크가 여기로 와요).
+- Authentication → Users (`https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/users`) → **Add user → Create new user**: 두 사람의 이메일과 비밀번호를 넣고 *Auto Confirm User*를 켜요. 비밀번호는 12자 이상으로.
 
 ## 3. 앱에 로그인 켜기
 
