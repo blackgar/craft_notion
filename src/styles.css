@@ -645,3 +645,6 @@ button.danger-outline:hover { background: color-mix(in srgb, var(--danger) 10%, 
   .overlay:has(.settings) { padding: 0; align-items: stretch; }
   .set-back { min-width: 44px; height: 40px; }
 }
+.tag.plain { background: var(--hover); color: var(--muted); }
+.am-head b .tag, .set-me b .tag { margin-left: 4px; vertical-align: 1px; font-size: 10.5px; padding: 1px 6px; }
+.set-nav-label small { font-weight: 400; }

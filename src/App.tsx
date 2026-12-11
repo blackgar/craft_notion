@@ -437,13 +437,14 @@ function useAction() {
 }
 
 type Tab = 'account' | 'prefs' | 'fonts' | 'members' | 'storage' | 'sync' | 'keys' | 'about'
-const TABS: { id: Tab; label: string; icon: string; group: string }[] = [
+// `admin`: only the people who run the workspace see it (the `admins` table; without sign-in, whoever holds the token).
+const TABS: { id: Tab; label: string; icon: string; group: string; admin?: true }[] = [
   { id: 'account', label: '내 계정', icon: '👤', group: '계정' },
   { id: 'prefs', label: '환경 설정', icon: '⚙', group: '계정' },
   { id: 'fonts', label: '글꼴', icon: 'Aa', group: '계정' },
-  { id: 'members', label: '구성원 초대', icon: '👥', group: '워크스페이스' },
   { id: 'storage', label: '저장소', icon: '🗄', group: '워크스페이스' },
-  { id: 'sync', label: '실시간 동기화', icon: '⚡', group: '워크스페이스' },
+  { id: 'members', label: '구성원 초대', icon: '👥', group: '관리자', admin: true },
+  { id: 'sync', label: '실시간 동기화', icon: '⚡', group: '관리자', admin: true },
   { id: 'keys', label: '단축키', icon: '⌨', group: '도움말' },
   { id: 'about', label: '앱 정보', icon: 'ⓘ', group: '도움말' },
 ]
@@ -453,6 +454,29 @@ function Avatar({ name, size = 28 }: { name: string; size?: number }) {
   let h = 0
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360
   return <span className="avatar" aria-hidden="true" style={{ width: size, height: size, fontSize: size * 0.45, background: `hsl(${h} 45% 46%)` }}>{(name.trim()[0] ?? '?').toUpperCase()}</span>
+}
+
+/** Whether this person runs the workspace. Asked once per account and remembered while the app is open;
+ *  null while still asking. Without sign-in the app has one user, who holds the token: they run it. */
+let adminSeen: { id: string; ok: boolean } | null = null
+function useAdmin(): boolean | null {
+  const auth = useStore((s) => s.auth)
+  const id = useStore((s) => s.user?.id)
+  const [ok, setOk] = useState<boolean | null>(() => (auth !== 'in' ? true : adminSeen && adminSeen.id === id ? adminSeen.ok : null))
+  useEffect(() => {
+    if (auth !== 'in' || !id) { setOk(true); return }
+    if (adminSeen?.id === id) { setOk(adminSeen.ok); return }
+    let on = true
+    isAdmin().then((v) => { adminSeen = { id, ok: v }; if (on) setOk(v) }).catch(() => on && setOk(false))
+    return () => { on = false }
+  }, [auth, id])
+  return ok
+}
+/** "관리자" or "구성원", shown next to the name. */
+function RoleTag({ admin }: { admin: boolean | null }) {
+  const auth = useStore((s) => s.auth)
+  if (auth !== 'in' || admin === null) return null
+  return <span className={`tag${admin ? '' : ' plain'}`}>{admin ? '관리자' : '구성원'}</span>
 }
 
 function useMe() {
@@ -471,6 +495,7 @@ const leave = () => {
 /** Bottom of the sidebar: who is using the app, and a menu with settings, inviting and signing out. */
 function AccountMenu({ open: openTab }: { open: (tab: Tab) => void }) {
   const me = useMe()
+  const admin = useAdmin()
   const [on, setOn] = useState(false)
   useLayer(on, () => setOn(false), () => document.querySelector('.account'))
   usePlace(on, () => document.querySelector<HTMLElement>('.account .menu'), () => document.querySelector('.account > button')?.getBoundingClientRect())
@@ -484,9 +509,9 @@ function AccountMenu({ open: openTab }: { open: (tab: Tab) => void }) {
       </button>
       {on && (
         <div className="menu account-menu" role="menu">
-          <div className="am-head"><Avatar name={me.name} size={36} /><div><b>{me.name}</b><small>{me.sub}</small></div></div>
+          <div className="am-head"><Avatar name={me.name} size={36} /><div><b>{me.name} <RoleTag admin={admin} /></b><small>{me.sub}</small></div></div>
           <button role="menuitem" onClick={() => go(me.auth === 'in' ? 'account' : 'prefs')}><span>⚙ 설정</span></button>
-          {me.cfg && <button role="menuitem" onClick={() => go('members')}><span>👥 구성원 초대</span></button>}
+          {me.cfg && admin && <button role="menuitem" onClick={() => go('members')}><span>👥 구성원 초대</span></button>}
           <button role="menuitem" onClick={() => go('fonts')}><span>Aa 글꼴</span></button>
           <button role="menuitem" onClick={() => go('keys')}><span>⌨ 단축키</span></button>
           {me.auth === 'in' && <><div className="menu-sep" /><button role="menuitem" className="danger" onClick={() => { setOn(false); leave() }}><span>↩ 로그아웃</span></button></>}
@@ -501,23 +526,25 @@ function AccountMenu({ open: openTab }: { open: (tab: Tab) => void }) {
  *  at the bottom of the tabs. */
 function Settings({ onClose, start }: { onClose: () => void; start?: Tab }) {
   const me = useMe()
+  const admin = useAdmin()
   const narrow = () => innerWidth <= 720
-  const tabs = TABS.filter((t) => (t.id === 'account' ? me.auth === 'in' : true))
+  const tabs = TABS.filter((t) => (t.id === 'account' ? me.auth === 'in' : true) && (!t.admin || admin === true))
   const first = start && tabs.some((t) => t.id === start) ? start : tabs[0].id
   const [tab, setTab] = useState<Tab | null>(start || !narrow() ? first : null)
   const box = useRef<HTMLDivElement | null>(null)
   // On a phone, Esc or the back button goes from a tab back to the list first, then closes.
   useLayer(true, () => (narrow() && tab ? setTab(null) : onClose()), () => box.current)
+  useEffect(() => { if (tab && !tabs.some((t) => t.id === tab) && admin !== null) setTab(narrow() ? null : tabs[0].id) }, [admin])
   const cur = tabs.find((t) => t.id === tab)
   const groups = [...new Set(tabs.map((t) => t.group))]
   return (
     <div className="overlay">
       <div className={`settings${tab ? ' has-tab' : ''}`} role="dialog" aria-label="설정" ref={box}>
         <nav className="set-nav" aria-label="설정 메뉴">
-          <div className="set-me"><Avatar name={me.name} size={36} /><div><b>{me.name}</b><small>{me.sub}</small></div><button className="set-nav-close" aria-label="설정 닫기" onClick={onClose}>✕</button></div>
+          <div className="set-me"><Avatar name={me.name} size={36} /><div><b>{me.name} <RoleTag admin={admin} /></b><small>{me.sub}</small></div><button className="set-nav-close" aria-label="설정 닫기" onClick={onClose}>✕</button></div>
           {groups.map((g) => (
             <div key={g} className="set-nav-group">
-              <div className="set-nav-label">{g}</div>
+              <div className="set-nav-label">{g}{g === '관리자' && <small> · 관리자에게만 보여요</small>}</div>
               {tabs.filter((t) => t.group === g).map((t) => (
                 <button key={t.id} className={tab === t.id ? 'on' : ''} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
                   <i aria-hidden="true">{t.icon}</i>{t.label}
@@ -542,7 +569,7 @@ function Settings({ onClose, start }: { onClose: () => void; start?: Tab }) {
             {tab === 'prefs' && <PrefsPane toFonts={() => setTab('fonts')} />}
             {tab === 'fonts' && <FontsPane />}
             {tab === 'members' && <MembersPane />}
-            {tab === 'storage' && <StoragePane onClose={onClose} />}
+            {tab === 'storage' && <StoragePane onClose={onClose} admin={admin === true} />}
             {tab === 'sync' && <><p className="muted pane-lead">GitHub 저장은 몇 초에서 몇십 초 걸려요. 실시간 동기화를 켜면 다른 기기에 1초 안에 보여요.</p><RelaySettings /></>}
             {tab === 'keys' && <KeysPane />}
             {tab === 'about' && <AboutPane />}
@@ -555,6 +582,7 @@ function Settings({ onClose, start }: { onClose: () => void; start?: Tab }) {
 
 function AccountPane() {
   const user = useStore((s) => s.user)
+  const admin = useAdmin()
   const [name, setName] = useState(user?.name ?? '')
   const [cur, setCur] = useState('')
   const [p1, setP1] = useState('')
@@ -574,6 +602,9 @@ function AccountPane() {
         </SettingRow>
       </form>
       <SettingRow title="이메일" hint="로그인할 때 쓰는 주소예요."><span className="set-value">{user?.email}</span></SettingRow>
+      <SettingRow title="역할" hint={admin ? '구성원을 초대하고, 실시간 동기화 같은 워크스페이스 설정을 바꿀 수 있어요.' : '노트를 쓰고 공유할 수 있어요. 구성원 초대와 워크스페이스 설정은 관리자가 해요.'}>
+        <span className="set-value">{admin === null ? '확인 중…' : admin ? '관리자' : '구성원'}</span>
+      </SettingRow>
       <h3 className="set-group">보안</h3>
       <SettingRow title="비밀번호" hint="바꾸면 다른 기기에서는 다시 로그인해야 해요.">
         <button onClick={() => setOpen(!open)}>{open ? '취소' : '비밀번호 바꾸기'}</button>
@@ -619,7 +650,9 @@ function MembersPane() {
   return <Members />
 }
 
-function StoragePane({ onClose }: { onClose: () => void }) {
+function StoragePane({ onClose, admin }: { onClose: () => void; admin: boolean }) {
+  const relay = useStore((s) => s.relay)
+  const live = useStore((s) => s.live)
   const cfg = useStore((s) => s.cfg)
   const shared = useStore((s) => s.shared)
   const auth = useStore((s) => s.auth)
@@ -645,9 +678,12 @@ function StoragePane({ onClose }: { onClose: () => void }) {
   )
   return (
     <>
-      <SettingRow title="연결된 저장소" hint={`GitHub 계정 ${cfg.login}`}>
-        <a className="set-value link" href={`https://github.com/${cfg.owner}/${cfg.repo}`} target="_blank" rel="noopener">{cfg.owner}/{cfg.repo} ↗</a>
+      <SettingRow title="연결된 저장소" hint={admin ? `GitHub 계정 ${cfg.login}` : '노트가 저장되는 곳이에요. 관리자가 정해요.'}>
+        {admin
+          ? <a className="set-value link" href={`https://github.com/${cfg.owner}/${cfg.repo}`} target="_blank" rel="noopener">{cfg.owner}/{cfg.repo} ↗</a>
+          : <span className="set-value">{cfg.owner}/{cfg.repo}</span>}
       </SettingRow>
+      {!admin && <SettingRow title="실시간 동기화" hint="관리자가 켜고 꺼요."><span className="set-value">{relay ? (live ? '⚡ 연결됨' : '연결 중이거나 끊김') : '꺼짐'}</span></SettingRow>}
       {shared && <SettingRow title="폴더" hint="이 기기는 이 두 곳만 내려받아요."><span className="set-value">내 페이지 <code>{cfg.dir || '맨 위'}</code> · 공유 <code>common</code></span></SettingRow>}
       <SettingRow title="동기화" hint={<SyncBadge />}>
         <button disabled={a.busy} onClick={() => a.run(async () => { await syncNow(); return '저장소와 맞췄어요.' })}>{a.busy ? '맞추는 중…' : '지금 동기화'}</button>
