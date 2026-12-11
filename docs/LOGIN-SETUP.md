@@ -26,6 +26,7 @@ create policy "own row: read"   on public.vaults for select to authenticated usi
 create policy "own row: insert" on public.vaults for insert to authenticated with check ((select auth.uid()) = user_id);
 create policy "own row: update" on public.vaults for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 revoke all on public.vaults from anon;
+grant select, insert, update on public.vaults to authenticated;
 ```
 
 이 표에는 사람마다 한 줄이 들어가요. 내용(GitHub 토큰과 저장소 이름)은 기기에서 본인 비밀번호로 암호화한 뒤에 올라가서, 표가 통째로 새어도 읽을 수 없어요.
