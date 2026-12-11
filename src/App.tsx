@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { passwordProblem, saveConnection, deviceConnection, sendReset, setPassword, signIn, signOut, unsent } from './auth'
+import { addInvite, isAdmin, listInvites, passwordProblem, removeInvite, resendConfirm, saveConnection, deviceConnection, sendReset, setPassword, signIn, signOut, signUp, unsent } from './auth'
 import { FileCtx, SpaceCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, fileUrl, invite, linkCode, readLink, repoName, saveRelay, share, sharedFileUrl, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
@@ -20,6 +20,14 @@ export function App() {
   const hash = useHash()
   const shared = /^#\/s\/([^/]+)\/([^/]+)\/([0-9a-f]+)$/.exec(hash)
   const auth = useStore((s) => s.auth)
+  // An invitation link carries the way into the notes: it is taken out of the address at once and kept only
+  // until the person has signed in and used it.
+  if (auth !== 'off' && auth !== '' && /^#\/link\/.+/.test(hash)) {
+    if (auth !== 'in') sessionStorage.setItem('invite', hash)
+    history.replaceState(null, '', location.pathname)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    return null
+  }
   if (shared) return <SharedPage owner={shared[1]} repo={shared[2]} shareId={shared[3]} />
   if (auth === '') return null
   if (auth === 'out') return <Login />
@@ -444,6 +452,7 @@ function Settings({ onClose }: { onClose: () => void }) {
           {auth === 'in' && <h3>저장소</h3>}
           <p><b>{cfg.login}</b> 계정으로 <b>{cfg.owner}/{cfg.repo}</b> 저장소에 연결돼 있어요.</p>
           {shared && <p className="muted">내 개인 페이지는 이 저장소의 <code>{cfg.dir || '맨 위'}</code> 폴더에, 공유 페이지는 <code>common</code> 폴더에 있어요. 이 기기는 이 두 곳만 내려받아요.</p>}
+          {auth !== 'in' && <>
           <h3>사용자 초대</h3>
           <p className="muted">GitHub 사용자를 이 워크스페이스 저장소의 협업자로 추가해요. 초대받은 사람은 자기 토큰으로 <code>{cfg.owner}/{cfg.repo}</code>를 입력해 연결하면 돼요.</p>
           <div className="line">
@@ -451,11 +460,14 @@ function Settings({ onClose }: { onClose: () => void }) {
             <label><input type="checkbox" checked={canEdit} onChange={(e) => setCanEdit(e.target.checked)} /> 편집 허용</label>
             <button className="primary" disabled={a.busy || !who.trim()} onClick={() => a.run(async () => { await invite(who, canEdit); return `${who}님에게 초대를 보냈어요.` })}>초대</button>
           </div>
+          </>}
           <h3>실시간 동기화</h3>
           <RelaySettings />
+          {auth !== 'in' && <>
           <h3>다른 기기 연결</h3>
           <p className="muted">다른 기기의 Blocknotes에서 설정 → 'QR 코드로 연결'을 눌러 이 코드를 찍으면 토큰을 다시 넣지 않아도 돼요.</p>
           <QrCode text={linkCode(cfg)} />
+          </>}
           {auth !== 'in' && <><h3>연결 끊기</h3>
           <button onClick={() => { disconnect(); onClose() }}>이 기기에서 연결 끊기</button></>}
         </>
@@ -589,11 +601,52 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   return <div className="auth-screen"><div className="modal"><div className="auth-brand">Blocknotes</div><h2>{title}</h2>{children}</div></div>
 }
 
+function SignUp({ back }: { back: () => void }) {
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [p1, setP1] = useState('')
+  const [p2, setP2] = useState('')
+  const [sent, setSent] = useState(false)
+  const a = useAction()
+  const bad = p1 ? passwordProblem(p1) || (p2 && p1 !== p2 ? '두 칸이 서로 달라요.' : '') : ''
+  if (sent) return (
+    <Card title="메일을 확인해 주세요">
+      <p><b>{email}</b>로 확인 메일을 보냈어요. 메일 안의 링크를 누르면 가입이 끝나고, 그다음 로그인할 수 있어요.</p>
+      <p className="muted">몇 분이 지나도 오지 않으면 스팸함을 보거나 다시 받아 보세요. 이미 가입된 주소라면 메일이 가지 않아요.</p>
+      <div className="line">
+        <button disabled={a.busy} onClick={() => a.run(async () => { await resendConfirm(email); return '다시 보냈어요.' })}>메일 다시 받기</button>
+        <button className="link" onClick={back}>로그인으로 돌아가기</button>
+      </div>
+      {a.note && <p className="note" role="alert">{a.note}</p>}
+    </Card>
+  )
+  return (
+    <Card title="가입">
+      <p className="muted">초대받은 이메일 주소로만 가입할 수 있어요.</p>
+      <form onSubmit={(e) => { e.preventDefault(); a.run(async () => { await signUp(email, p1, name); setSent(true) }) }}>
+        <label className="field">이름<input autoComplete="name" required value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label className="field">이메일<input type="email" autoComplete="username" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <label className="field">비밀번호 (12자 이상)<input type="password" autoComplete="new-password" required value={p1} onChange={(e) => setP1(e.target.value)} /></label>
+        <label className="field">비밀번호 한 번 더<input type="password" autoComplete="new-password" required value={p2} onChange={(e) => setP2(e.target.value)} /></label>
+        {bad && <p className="muted">{bad}</p>}
+        <div className="line">
+          <button className="primary" disabled={a.busy || !!bad || !p1 || p1 !== p2}>{a.busy ? '보내는 중…' : '가입하기'}</button>
+          <button type="button" className="link" onClick={back}>이미 계정이 있어요</button>
+        </div>
+      </form>
+      {a.note && <p className="note" role="alert">{a.note}</p>}
+    </Card>
+  )
+}
+
 function Login() {
   const [email, setEmail] = useState('')
   const [password, setPw] = useState('')
   const [forgot, setForgot] = useState(false)
+  const [joining, setJoining] = useState(() => !!sessionStorage.getItem('invite') && !sessionStorage.getItem('auth-note'))
+  const [hello] = useState(() => { const t = sessionStorage.getItem('auth-note'); sessionStorage.removeItem('auth-note'); return t })
   const a = useAction()
+  if (joining) return <SignUp back={() => setJoining(false)} />
   return (
     <Card title={forgot ? '비밀번호 재설정' : '로그인'}>
       <form onSubmit={(e) => {
@@ -609,9 +662,10 @@ function Login() {
         <div className="line">
           <button className="primary" disabled={a.busy}>{a.busy ? '확인 중…' : forgot ? '재설정 메일 받기' : '로그인'}</button>
           <button type="button" className="link" onClick={() => setForgot(!forgot)}>{forgot ? '로그인으로 돌아가기' : '비밀번호를 잊었어요'}</button>
+          {!forgot && <button type="button" className="link" onClick={() => setJoining(true)}>가입하기</button>}
         </div>
       </form>
-      {a.note && <p className="note" role="alert">{a.note}</p>}
+      {(a.note || hello) && <p className="note" role="alert">{a.note || hello}</p>}
     </Card>
   )
 }
@@ -643,7 +697,26 @@ function Setup() {
   const [token, setToken] = useState('')
   const [repo, setRepo] = useState(here?.repo ?? 'notes-data')
   const [root, setRoot] = useState(!!here)
+  const [code, setCode] = useState(() => (here ? '' : sessionStorage.getItem('invite') ?? ''))
   const a = useAction()
+  const invite = code.trim() ? readLink(code.trim()) : null
+  const [manual, setManual] = useState(false)
+  // Invited: the link says where the notes are; nothing else to fill in.
+  if (!here && !manual) return (
+    <Card title="초대 링크로 연결">
+      <p className="muted"><b>{user?.email}</b>로 로그인했어요. 초대한 사람에게 받은 초대 링크를 붙여 넣으면 연결돼요. 한 번만 하면 되고, 다음부터는 로그인만 하면 돼요.</p>
+      <label className="field">표시 이름<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+      <label className="field">초대 링크<input type="password" autoComplete="off" placeholder="받은 링크를 통째로 붙여 넣기" value={code} onChange={(e) => setCode(e.target.value)} /></label>
+      {code.trim() && !invite && <p className="muted">초대 링크를 읽지 못했어요. 처음부터 끝까지 복사했는지 확인해 주세요.</p>}
+      {invite && <p className="muted"><b>{invite.repo}</b>에 연결해요.</p>}
+      <div className="line">
+        <button className="primary" disabled={a.busy || !invite} onClick={() => a.run(async () => { await saveConnection(invite!.token, invite!.repo, name, false); sessionStorage.removeItem('invite') })}>{a.busy ? '연결 중…' : '연결'}</button>
+        <button className="link" onClick={() => setManual(true)}>토큰을 직접 넣을게요</button>
+        <button className="link" onClick={() => signOut()}>로그아웃</button>
+      </div>
+      {a.note && <p className="note" role="alert">{a.note}</p>}
+    </Card>
+  )
   return (
     <Card title="연결 설정">
       <p className="muted"><b>{user?.email}</b>로 로그인했어요. 노트가 저장되는 GitHub 저장소를 한 번만 연결하면, 다음부터는 어느 기기에서든 로그인만 하면 돼요. 연결 정보는 내 비밀번호로 잠근 채 보관돼요.</p>
@@ -689,6 +762,40 @@ function Account() {
       )}
       <p className="muted">로그아웃하면 이 기기에 내려받은 노트와 연결 정보를 모두 지워요.</p>
       {a.note && <p className="note" role="alert">{a.note}</p>}
+      <Members />
+    </>
+  )
+}
+
+/** For the people who run the workspace: who may sign up, and the link that lets a new member in. */
+function Members() {
+  const cfg = useStore((s) => s.cfg)
+  const [admin, setAdmin] = useState(false)
+  const [list, setList] = useState<string[]>([])
+  const [email, setEmail] = useState('')
+  const [show, setShow] = useState(false)
+  const a = useAction()
+  const load = () => listInvites().then(setList)
+  useEffect(() => { isAdmin().then((ok) => { setAdmin(ok); if (ok) load().catch(() => {}) }).catch(() => {}) }, [])
+  if (!admin || !cfg) return null
+  return (
+    <>
+      <h3>구성원 초대</h3>
+      <p className="muted">① 아래에 초대할 사람의 이메일을 넣어요. 명단에 있는 주소만 가입할 수 있어요. ② 초대 링크를 그 사람에게만 전해요. 그 사람은 가입하고 메일 확인을 마친 뒤 링크를 붙여 넣으면 돼요.</p>
+      <form className="line" onSubmit={(e) => { e.preventDefault(); a.run(async () => { await addInvite(email); setEmail(''); await load(); return '명단에 넣었어요.' }) }}>
+        <input type="email" placeholder="초대할 이메일" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <button className="primary" disabled={a.busy || !email.trim()}>추가</button>
+      </form>
+      {list.map((m) => (
+        <div key={m} className="line"><span style={{ flex: 1 }}>{m}</span><button disabled={a.busy} onClick={() => a.run(async () => { await removeInvite(m); await load() })}>빼기</button></div>
+      ))}
+      <div className="line">
+        <button onClick={() => setShow(!show)}>{show ? '초대 링크 숨기기' : '초대 링크 보기'}</button>
+        <button onClick={() => { navigator.clipboard.writeText(linkCode(cfg)); toast('초대 링크를 복사했어요') }}>초대 링크 복사</button>
+      </div>
+      {show && <QrCode text={linkCode(cfg)} />}
+      <p className="muted">초대 링크에는 저장소를 여는 토큰이 들어 있어요. 믿는 사람에게만, 한 사람씩 직접 전해 주세요. 명단에서 빼도 이미 가입한 사람은 그대로 쓸 수 있어요. 내보내려면 Supabase에서 계정을 지우고 GitHub 토큰을 새로 만들어야 해요.</p>
+      {a.note && <p className="note" role="alert">{a.note}</p>}
     </>
   )
 }
@@ -728,17 +835,17 @@ function Share({ page, onClose }: { page: Page; onClose: () => void }) {
   const set = (to: 'none' | 'view' | 'edit') => a.run(async () => {
     const id = await share(page.id, to)
     if (id !== page.id) location.replace(`#/p/${id}`)
-    return to === 'none' ? '이제 나만 볼 수 있어요.' : to === 'view' ? '상대가 볼 수 있어요. 고칠 수는 없어요.' : '공유 페이지로 옮겼어요. 이제 둘 다 고칠 수 있어요.'
+    return to === 'none' ? '이제 나만 볼 수 있어요.' : to === 'view' ? '구성원이 볼 수 있어요. 고칠 수는 없어요.' : '공유 페이지로 옮겼어요. 이제 구성원 모두 고칠 수 있어요.'
   })
   return (
     <Modal title="공유" onClose={onClose}>
-      <h3>함께 쓰는 사람과 공유</h3>
+      <h3>구성원과 공유</h3>
       {!hasShared ? <p className="muted">로그인을 켜면 쓸 수 있어요.</p> : !mine ? (
         <p className="muted">{page.ownerName || '상대'}님이 공유한 페이지예요 ({now === 'view' ? '보기만' : '함께 편집'}). 공유 방식은 공유한 사람이 바꿀 수 있어요.</p>
       ) : (
         <>
           <div className="choices" role="radiogroup" aria-label="공유 방식">
-            {([['none', '공유 안 함', '나만 보는 개인 페이지'], ['view', '보기만 허용', '상대가 읽을 수 있고, 내 목록에 그대로 있어요'], ['edit', '편집 허용', '공유 페이지로 옮겨 둘이 함께 고쳐요']] as const).map(([v, t, d]) => (
+            {([['none', '공유 안 함', '나만 보는 개인 페이지'], ['view', '보기만 허용', '구성원 모두가 읽을 수 있고, 내 목록에 그대로 있어요'], ['edit', '편집 허용', '공유 페이지로 옮겨 모두 함께 고쳐요']] as const).map(([v, t, d]) => (
               <button key={v} role="radio" aria-checked={now === v} className={now === v ? 'on' : ''} disabled={a.busy || now === v} onClick={() => set(v)}><b>{t}</b><small>{d}</small></button>
             ))}
           </div>

@@ -102,6 +102,7 @@ export async function initAuth() {
   const { createClient } = await import('@supabase/supabase-js')
   // A link from a "reset password" mail lands here with the proof in the address.
   const recovering = /[#&]type=recovery/.test(location.hash)
+  const confirmed = /[#&]type=(signup|invite|email)/.test(location.hash)
   client = createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'blocknotes-auth' } })
   setState({ authCfg: { url: cfg.url, key: cfg.key } })
   client.auth.onAuthStateChange((event, session) => {
@@ -110,6 +111,14 @@ export async function initAuth() {
   })
   const { data } = await client.auth.getSession()
   if (recovering) { if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname); return setState({ auth: 'recover', user: data.session ? who(data.session.user) : null }) }
+  if (confirmed && location.hash.includes('access_token')) history.replaceState(null, '', location.pathname)
+  // Coming back from the "confirm your address" mail: the address is proven, but the key that locks the
+  // connection is made from the password, so the person signs in once with it.
+  if (data.session && !(await vaultKey())) {
+    await client.auth.signOut({ scope: 'local' }).catch(() => {})
+    if (confirmed) sessionStorage.setItem('auth-note', '이메일 확인이 끝났어요. 이제 로그인해 주세요.')
+    return setState({ auth: 'out' })
+  }
   if (!data.session) return setState({ auth: 'out' })
   try { await open(data.session.user) } catch { if (getState().auth !== 'setup') setState({ auth: getState().cfg ? 'in' : 'setup' }) }
 }
@@ -121,6 +130,7 @@ export async function signIn(email: string, password: string) {
   if (error || !data.user) {
     if (error?.status === 429) throw new Error('시도가 너무 많았어요. 잠시 뒤에 다시 해 주세요.')
     if (error && !error.status) throw new Error('인터넷 연결을 확인해 주세요.')
+    if (error?.code === 'email_not_confirmed') throw new Error('아직 이메일 확인이 안 됐어요. 받은 메일의 링크를 눌러 주세요.')
     throw new Error('이메일 또는 비밀번호가 맞지 않아요.')
   }
   await deriveKey(password, data.user.id)
@@ -140,6 +150,51 @@ export async function saveConnection(token: string, repo: string, name: string, 
 }
 /** The connection this device already has, for someone who used the app before sign-in existed. */
 export const deviceConnection = () => { const s = getState(); return s.cfg ? { token: s.cfg.token, repo: repoName(s.cfg), dir: s.cfg.dir ?? '' } : null }
+
+/** Asks for an account. Only invited addresses get one (the service checks the list), and the address has to be
+ *  confirmed from the mail before the first sign-in. */
+export async function signUp(email: string, password: string, name: string) {
+  if (!client) throw new Error('가입을 쓸 수 없는 상태예요.')
+  const bad = passwordProblem(password)
+  if (bad) throw new Error(bad)
+  const { error } = await client.auth.signUp({ email: email.trim().toLowerCase(), password, options: { emailRedirectTo: location.origin + location.pathname, data: { name: name.trim() } } })
+  if (!error) return
+  if (!error.status) throw new Error('인터넷 연결을 확인해 주세요.')
+  if (error.status === 429) throw new Error('요청이 너무 많았어요. 잠시 뒤에 다시 해 주세요.')
+  if (error.status === 403 || /not_invited/.test(error.message)) throw new Error('초대받은 이메일만 가입할 수 있어요. 초대한 사람에게 이 주소를 알려 주세요.')
+  if (error.code === 'weak_password') throw new Error('더 어려운 비밀번호로 정해 주세요.')
+  if (error.code === 'signup_disabled') throw new Error('지금은 가입을 받지 않아요.')
+  throw new Error(`가입하지 못했어요 (${error.message})`)
+}
+export async function resendConfirm(email: string) {
+  if (!client) return
+  const { error } = await client.auth.resend({ type: 'signup', email: email.trim().toLowerCase(), options: { emailRedirectTo: location.origin + location.pathname } })
+  if (error?.status === 429) throw new Error('방금 보냈어요. 잠시 뒤에 다시 해 주세요.')
+}
+
+/** Who may sign up: a list only the people in `admins` can see and change. */
+export async function isAdmin() {
+  const u = getState().user
+  if (!client || !u) return false
+  const { data } = await client.from('admins').select('user_id').eq('user_id', u.id).maybeSingle()
+  return !!data
+}
+export async function listInvites(): Promise<string[]> {
+  if (!client) return []
+  const { data, error } = await client.from('invites').select('email').order('created_at')
+  if (error) throw new Error(`초대 명단을 받지 못했어요 (${error.message})`)
+  return (data ?? []).map((r) => r.email as string)
+}
+export async function addInvite(email: string) {
+  const e = email.trim().toLowerCase()
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new Error('이메일 주소를 확인해 주세요.')
+  const { error } = await client!.from('invites').upsert({ email: e })
+  if (error) throw new Error(`초대하지 못했어요 (${error.message})`)
+}
+export async function removeInvite(email: string) {
+  const { error } = await client!.from('invites').delete().eq('email', email)
+  if (error) throw new Error(`지우지 못했어요 (${error.message})`)
+}
 
 export async function sendReset(email: string) {
   if (!client) return
