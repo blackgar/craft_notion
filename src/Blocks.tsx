@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { fileUrl, storeFile } from './github'
+import { PageIcon } from './Icon'
 import type { Space } from './store'
 import { useLayer, usePlace } from './layers'
 import { sanitize } from './inline'
@@ -599,14 +600,14 @@ export function PageLink({ b, patch, pages, readOnly }: Props & { pages: Record<
   const target = b.ref ? pages[b.ref] : undefined
   if (b.ref) {
     if (readOnly) return <div className="block page">↗ {target?.title || '페이지'}</div>
-    return <a className="block page" href={`#/p/${b.ref}`}>↗ {target?.icon || '📄'} {target?.title || '새 페이지'}{target?.deleted ? ' (휴지통)' : ''}</a>
+    return <a className="block page" href={`#/p/${b.ref}`}>↗ <PageIcon icon={target?.icon} /> {target?.title || '새 페이지'}{target?.deleted ? ' (휴지통)' : ''}</a>
   }
   if (readOnly) return null
   const list = Object.values(pages).filter((p) => !p.deleted && p.kind !== 'section' && p.title.toLowerCase().includes(q.toLowerCase())).slice(0, 8)
   return (
     <div className="embed-form col">
       <input placeholder="연결할 페이지 검색" autoFocus value={q} onChange={(e) => setQ(e.target.value)} />
-      {list.map((p) => <button key={p.id} onClick={() => patch({ ref: p.id })}>{p.icon || '📄'} {p.title || '새 페이지'}</button>)}
+      {list.map((p) => <button key={p.id} onClick={() => patch({ ref: p.id })}><PageIcon icon={p.icon} /> {p.title || '새 페이지'}</button>)}
     </div>
   )
 }

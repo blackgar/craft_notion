@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { PageIcon } from './Icon'
 import { addInvite, isAdmin, listInvites, passwordProblem, removeInvite, resendConfirm, saveConnection, deviceConnection, sendReset, setPassword, signIn, signOut, signUp, unsent } from './auth'
 import { FileCtx, SpaceCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
@@ -99,7 +100,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
               <div className="side-label">즐겨찾기</div>
               {Object.values(pages).filter((p) => p.favorite && isPage(p)).map((p) => (
                 <div key={p.id} className={`row${p.id === pageId ? ' on' : ''}`} style={{ paddingLeft: 12 }}>
-                  <a href={`#/p/${p.id}`}>{p.icon || '📄'} {p.title || '새 페이지'}</a>
+                  <a href={`#/p/${p.id}`}><PageIcon icon={p.icon} /> {p.title || '새 페이지'}</a>
                 </div>
               ))}
             </>
@@ -137,7 +138,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
           <button className="nav-toggle" aria-label="사이드바 열기" onClick={() => (innerWidth <= 720 ? setNavOpen(true) : setNavHidden(false))}>☰</button>
           <div className="crumbs">
             {trail.map((p, i) => (
-              <span key={p.id}>{i > 0 && ' / '}<a href={`#/p/${p.id}`}>{p.icon} {p.title || '새 페이지'}</a></span>
+              <span key={p.id}>{i > 0 && ' / '}<a href={`#/p/${p.id}`}><PageIcon icon={p.icon} fallback="" /> {p.title || '새 페이지'}</a></span>
             ))}
           </div>
           {page?.space && <span className="space-chip" title={page.ownerName ? `${page.ownerName}님이 공유` : undefined}>{page.access === 'view' ? (ro ? '보기 전용' : '공유 · 보기만') : '공유 · 함께 편집'}</span>}
@@ -276,7 +277,7 @@ function Tree(props: { parentId: string | null; items?: Page[]; pages: Record<st
               <button className="twisty" tabIndex={kids ? undefined : -1} aria-hidden={kids ? undefined : true} aria-label={kids ? `${p.title || '새 페이지'} ${closed[p.id] ? '펼치기' : '접기'}` : undefined} aria-expanded={kids ? !closed[p.id] : undefined} onClick={() => setClosed({ ...closed, [p.id]: !closed[p.id] })}>
                 {kids ? (closed[p.id] ? '▸' : '▾') : '·'}
               </button>
-              <a href={`#/p/${p.id}`}>{p.icon || '📄'} {p.title || '새 페이지'}</a>
+              <a href={`#/p/${p.id}`}><PageIcon icon={p.icon} /> {p.title || '새 페이지'}</a>
               <button
                 className="hover"
                 title="하위 페이지 추가"
@@ -314,7 +315,7 @@ function Search({ pages, onClose }: { pages: Record<string, Page>; onClose: () =
       <div className="results">
         {hits.map(({ p, line }) => (
           <a key={p.id} href={`#/p/${p.id}`} onClick={onClose}>
-            <b>{p.icon || '📄'} {p.title || '새 페이지'}</b>
+            <b><PageIcon icon={p.icon} /> {p.title || '새 페이지'}</b>
             {line && <small>{line.slice(0, 80)}</small>}
           </a>
         ))}
@@ -335,7 +336,7 @@ function Move({ page, pages, onClose }: { page: Page; pages: Record<string, Page
       <div className="results">
         <a onClick={() => go(null)}><b>{kept ? '👥 공유 페이지' : '🏠 개인 페이지'}</b></a>
         {!kept && sectionsOf(pages).map((s) => <a key={s.id} onClick={() => go(s.id)}><b>🗂 {s.title || '새 분류'}</b></a>)}
-        {list.map((p) => <a key={p.id} onClick={() => go(p.id)}><b>{p.icon || '📄'} {p.title || '새 페이지'}</b></a>)}
+        {list.map((p) => <a key={p.id} onClick={() => go(p.id)}><b><PageIcon icon={p.icon} /> {p.title || '새 페이지'}</b></a>)}
       </div>
     </Modal>
   )
@@ -348,7 +349,7 @@ function Trash({ pages, onClose }: { pages: Record<string, Page>; onClose: () =>
       <div className="results">
         {gone.map((p) => (
           <div key={p.id} className="line">
-            <span style={{ flex: 1 }}>{p.icon || '📄'} {p.title || '새 페이지'}</span>
+            <span style={{ flex: 1 }}><PageIcon icon={p.icon} /> {p.title || '새 페이지'}</span>
             <button onClick={() => { restorePage(p.id); location.hash = `#/p/${p.id}`; onClose() }}>복원</button>
           </div>
         ))}
@@ -915,7 +916,7 @@ function SharedPage(props: { owner: string; repo: string; shareId: string }) {
       {page.cover && <div className={`cover ${page.cover}`} />}
       <div className="doc">
       <p className="muted">읽기 전용 공유 페이지</p>
-      <h1 className="title">{page.icon} {page.title || '새 페이지'}</h1>
+      <h1 className="title"><PageIcon icon={page.icon} fallback="" /> {page.title || '새 페이지'}</h1>
       <FileCtx.Provider value={publicFileUrl(props.owner, props.repo)}><ReadOnlyBlocks blocks={page.blocks} /></FileCtx.Provider>
       </div>
     </div>

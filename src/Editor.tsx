@@ -1,5 +1,7 @@
 import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Columns, Comments, DatabaseView, Equation, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
+import { IconPicker, PageIcon } from './Icon'
+import { isImageIcon } from './emoji'
 import { storeFile } from './github'
 import { plain, sanitize } from './inline'
 import { useLayer, usePlace } from './layers'
@@ -55,7 +57,6 @@ const PLACEHOLDER: Partial<Record<BlockType, string>> = {
 }
 export const COLORS = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']
 const COLOR_LABEL: Record<string, string> = { default: '기본', gray: '회색', brown: '갈색', orange: '주황', yellow: '노랑', green: '초록', blue: '파랑', purple: '보라', pink: '분홍', red: '빨강' }
-const EMOJI = '📄 📝 📌 📚 📅 ✅ 💡 🔥 ⭐ ❤️ 🚀 🎯 🏠 💼 🧠 🎨 🎵 🍀 ☕ 🛒 ✈️ 🏃 💰 🔧 🔒 📷 🎁 🌙 ☀️ 🌈 🐱 🐶'.split(' ')
 export const COVERS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8']
 
 function caretOffset(el: HTMLElement) {
@@ -317,7 +318,8 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
   const [pageTalk, setPageTalk] = useState(false)
   // Everything that opens over the page closes the same way: Esc, or a press outside (layers.ts).
   const q = (sel: string) => () => root.current?.querySelector(sel)
-  useLayer(!!picker, () => setPicker(null), q('.menu.picker'), { keep: '.page-icon, .head-actions' })
+  useLayer(picker === 'cover', () => setPicker(null), q('.menu.picker'), { keep: '.page-icon, .head-actions' })
+  useLayer(picker === 'icon', () => setPicker(null), q('.menu.icon-picker'), { keep: '.page-icon, .head-actions' })
   useLayer(pageTalk && !page.comments?.length, () => setPageTalk(false), q('.comments.inline'), { outside: false })
   useLayer(!!commenting, () => setCommenting(null), q('.comments:not(.inline)'), { keep: '.cbadge' })
   useLayer(menu?.kind === 'block', () => setMenu(null), q('.menu.block-menu'), { keep: '.grip, .touch-bar' })
@@ -333,7 +335,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
     const el = menu && 'id' in menu ? els.current.get(menu.id) : null
     return c && c.height ? c : el?.getBoundingClientRect()
   }
-  usePlace(!!picker, qm('.menu.picker'), () => root.current?.querySelector(`[data-anchor="${picker}"]`)?.getBoundingClientRect(), 'start', [picker])
+  usePlace(!!picker, qm('.menu.picker, .menu.icon-picker'), () => root.current?.querySelector(`[data-anchor="${picker}"]`)?.getBoundingClientRect(), 'start', [picker])
   usePlace(menu?.kind === 'block', qm('.menu.block-menu'), () => {
     const row = rowOf(menu && 'id' in menu ? menu.id : null)
     const g = row?.querySelector('.grip')?.getBoundingClientRect()
@@ -654,7 +656,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
     ? [
         ...('오늘 today'.includes(menu.query) ? [{ label: `🗓 오늘 — ${new Date().toLocaleDateString('ko-KR')}`, html: `<span style="color: rgb(138, 134, 125);">@${new Date().toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })}</span>` }] : []),
         ...Object.values(pages).filter((p) => !p.deleted && p.kind !== 'section' && p.id !== page.id && p.title.toLowerCase().includes(menu.query)).slice(0, 8)
-          .map((p) => ({ label: `${p.icon || '📄'} ${p.title || '새 페이지'}`, html: `<a href="#/p/${p.id}">${p.icon || '📄'} ${esc(p.title || '새 페이지')}</a>` })),
+          .map((p) => { const ic = p.icon && !isImageIcon(p.icon) ? p.icon : '📄'; return { label: `${ic} ${p.title || '새 페이지'}`, html: `<a href="#/p/${p.id}">${ic} ${esc(p.title || '새 페이지')}</a>` } }),
       ]
     : []
   const format = (cmd: string, value?: string) => {
@@ -882,7 +884,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
       {page.cover && <div className={`cover ${page.cover}`} />}
       <div className="doc">
       <div className="page-head">
-        {page.icon && <button className="page-icon" data-anchor="icon" disabled={locked} onClick={() => setPicker(picker === 'icon' ? null : 'icon')}>{page.icon}</button>}
+        {page.icon && <button className="page-icon" data-anchor="icon" disabled={locked} aria-label="아이콘 바꾸기" onClick={() => setPicker(picker === 'icon' ? null : 'icon')}><PageIcon icon={page.icon} /></button>}
         {!locked && (
           <div className="head-actions">
             {!page.icon && <button data-anchor="icon" onClick={() => setPicker('icon')}>☺ 아이콘 추가</button>}
@@ -891,10 +893,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
           </div>
         )}
         {picker === 'icon' && (
-          <div className="menu picker">
-            {EMOJI.map((em) => <button key={em} onClick={() => { updatePage(page.id, (p) => ({ ...p, icon: em })); setPicker(null) }}>{em}</button>)}
-            <button className="wide-btn" onClick={() => { updatePage(page.id, (p) => ({ ...p, icon: '' })); setPicker(null) }}>아이콘 제거</button>
-          </div>
+          <IconPicker value={page.icon} onPick={(icon) => { updatePage(page.id, (p) => ({ ...p, icon })); setPicker(null) }} />
         )}
         {picker === 'cover' && (
           <div className="menu picker">
@@ -1101,7 +1100,7 @@ function BlockBody(props: { b: Block; number: number; pages: Record<string, Page
   if (b.type === 'divider') return <hr className="divider" />
   if (b.type === 'page') {
     const child = b.ref ? props.pages[b.ref] : undefined
-    return <a className="block page" href={`#/p/${b.ref}`}>{child?.icon || '📄'} {child?.title || '새 페이지'}{child?.deleted ? ' (휴지통)' : ''}</a>
+    return <a className="block page" href={`#/p/${b.ref}`}><PageIcon icon={child?.icon} /> {child?.title || '새 페이지'}{child?.deleted ? ' (휴지통)' : ''}</a>
   }
   if (b.type === 'link') return <PageLink b={b} patch={patch} pages={props.pages} />
   if (b.type === 'toc') return <Toc blocks={props.blocks} />
