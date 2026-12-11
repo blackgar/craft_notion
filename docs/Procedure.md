@@ -389,3 +389,13 @@ APK는 다음과 같은 장점이 있을 때 쓰면 돼요:
 - 브라우저 데이터를 지워도 앱 저장 공간이 따로 남아요.
 
 다만 서명 키 관리와 새 APK 수동 설치가 따라와요. 설치 방법은 `docs/ANDROID.md`에 있어요.
+
+### 9.4 서명 키
+사용자 요청으로 APK 서명 키를 만들었어요.
+- 이 Mac의 OpenSSL로 RSA 4096 키를 만들었어요. 자체 서명 인증서(CN=CraftNotion, 2054년까지)와 함께 PKCS12 파일로 묶었어요. Java가 없어 keytool 대신 OpenSSL을 썼어요.
+- 비밀번호는 무작위 32자로 만들었고, 대화에는 남기지 않았어요.
+- 원본은 저장소 밖 `~/CraftNotion-signing/`(권한 700)에 두었어요.
+- `gh secret set`으로 `ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD` 비밀값에 넣었어요.
+- 다시 빌드한 결과: 실행 48735992744 성공, `CraftNotion-1.0.2.apk`(versionCode 2).
+  - 새 APK 서명 블록에 이 인증서가 들어 있어요.
+  - 이전 1.0.1(임시 키)에는 이 인증서가 없어요.
