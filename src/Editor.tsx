@@ -2,6 +2,7 @@ import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState 
 import { Columns, Comments, DatabaseView, Equation, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
 import { storeFile } from './github'
 import { plain, sanitize } from './inline'
+import { useLayer } from './layers'
 import { shiftCaret } from './merge'
 import { Block, BlockType, Page, appBase, createPage, esc, newBlock, newDatabase, redo, toast, typingState, uid, undo, updatePage, useStore } from './store'
 
@@ -291,6 +292,14 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
     }
   }, [])
   const [pageTalk, setPageTalk] = useState(false)
+  // Everything that opens over the page closes the same way: Esc, or a press outside (layers.ts).
+  const q = (sel: string) => () => root.current?.querySelector(sel)
+  useLayer(!!picker, () => setPicker(null), q('.menu.picker'), { keep: '.page-icon, .head-actions' })
+  useLayer(pageTalk && !page.comments?.length, () => setPageTalk(false), q('.comments.inline'), { outside: false })
+  useLayer(!!commenting, () => setCommenting(null), q('.comments:not(.inline)'), { keep: '.cbadge' })
+  useLayer(menu?.kind === 'block', () => setMenu(null), q('.menu.block-menu'), { keep: '.grip, .touch-bar' })
+  useLayer(menu?.kind === 'slash' || menu?.kind === 'mention', () => setMenu(null), q('.menu.type-menu'), { keep: '.content' })
+  useLayer(!!link, () => setLink(null), q('.format-bar'))
   useLayoutEffect(() => {
     const f = focusNext.current
     if (!f) return
@@ -910,7 +919,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
               }
             />
             {menu?.kind === 'slash' && menu.id === b.id && slashItems.length > 0 && (
-              <div className={`menu${up}`}>
+              <div className={`menu type-menu${up}`}>
                 <div className="menu-label">기본 블록</div>
                 {slashItems.map((t, k) => (
                   <button key={t.label} className={k === menu.index ? 'on' : ''} onMouseEnter={() => { if (k !== menu.index) setMenu({ ...menu, index: k }) }} onMouseDown={(e) => { e.preventDefault(); applyType(b, t.type, '', t.variant) }}>
@@ -921,7 +930,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
               </div>
             )}
             {menu?.kind === 'mention' && menu.id === b.id && mentionItems.length > 0 && (
-              <div className={`menu${up}`}>
+              <div className={`menu type-menu${up}`}>
                 <div className="menu-label">멘션</div>
                 {mentionItems.map((t, k) => (
                   <button key={t.html} className={k === menu.index ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); insertMention(b, t.html) }}><span>{t.label}</span></button>
@@ -931,7 +940,6 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
             {b.comments?.length ? <button className="cbadge" title="댓글 보기" onClick={() => setCommenting(b.id)}>💬 {b.comments.length}</button> : null}
             {commenting === b.id && (
               <>
-                <div className="click-away" onClick={() => setCommenting(null)} />
                 <Comments list={b.comments ?? []} author={author} onChange={(list) => patch(b.id, { comments: list.length ? list : undefined })} onClose={() => setCommenting(null)} />
               </>
             )}
@@ -1003,8 +1011,6 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
         )
       })()}
       {rect && <div className="sel-rect" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} />}
-      {menu?.kind === 'block' && <div className="click-away" onClick={() => setMenu(null)} />}
-      {picker && <div className="click-away" onClick={() => setPicker(null)} />}
       {bar && !locked && (
         <div className="format-bar" style={{ left: bar.x, top: bar.y }} onMouseDown={(e) => { if (!/^(INPUT|SELECT|OPTION)$/.test((e.target as HTMLElement).tagName)) e.preventDefault() }}>
           {link && (

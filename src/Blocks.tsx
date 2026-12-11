@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { fileUrl, storeFile } from './github'
+import { useLayer } from './layers'
 import { sanitize } from './inline'
 import { Block, Comment, Database, DbProp, DbRow, Page, uid } from './store'
 
@@ -15,8 +16,21 @@ function useSrc(src?: string): [string, string] {
   useEffect(() => {
     if (!src || !src.startsWith('gh:')) return setUrl(src ?? '')
     let on = true
-    resolve(src).then((u) => on && setUrl(u), (e) => on && setErr(e instanceof Error ? e.message : String(e)))
-    return () => { on = false }
+    let timer = 0
+    let tries = 0
+    // A file that was just attached on another device may still be on its way up: keep trying for a few minutes.
+    const load = () => resolve(src).then(
+      (u) => { if (on) { setErr(''); setUrl(u) } },
+      (e) => {
+        if (!on) return
+        const msg = e instanceof Error ? e.message : String(e)
+        const waiting = /404/.test(msg) && tries++ < 40
+        setErr(waiting ? '파일을 기다리는 중이에요. 올린 기기에서 아직 올리고 있을 수 있어요…' : msg)
+        if (waiting) timer = window.setTimeout(load, Math.min(15000, 3000 + tries * 1000))
+      },
+    )
+    load()
+    return () => { on = false; clearTimeout(timer) }
   }, [src])
   return [url, err]
 }
@@ -150,14 +164,15 @@ function SelectCell(props: { p: DbProp; v: unknown; readOnly?: boolean; onChange
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const cur = props.p.options?.find((o) => o.id === props.v)
+  const box = useRef<HTMLDivElement | null>(null)
+  useLayer(open, () => setOpen(false), () => box.current)
   return (
-    <div className="select-cell">
+    <div className="select-cell" ref={box}>
       <button className="select-btn" disabled={props.readOnly} onClick={() => setOpen(!open)}>
         {cur ? <span className={`chip bg-${cur.color}`}>{cur.name}</span> : <span className="muted">비어 있음</span>}
       </button>
       {open && (
         <>
-          <div className="click-away" onClick={() => setOpen(false)} />
           <div className="menu">
             {props.p.options?.map((o) => (
               <button key={o.id} onClick={() => { props.onChange(o.id); setOpen(false) }}><span className={`chip bg-${o.color}`}>{o.name}</span></button>
@@ -195,6 +210,10 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
   const db = b.db!
   const [open, setOpen] = useState<string | null>(null)
   const [propMenu, setPropMenu] = useState<string | null>(null)
+  const dbBox = useRef<HTMLDivElement | null>(null)
+  const rowBox = useRef<HTMLDivElement | null>(null)
+  useLayer(!!open, () => setOpen(null), () => rowBox.current)
+  useLayer(!!propMenu, () => setPropMenu(null), () => dbBox.current?.querySelector('.prop-menu')?.parentElement)
   const [q, setQ] = useState('')
   const [dragRow, setDragRow] = useState<string | null>(null)
   const [groupName, setGroupName] = useState('')
@@ -255,7 +274,7 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
   const row = db.rows.find((r) => r.id === open)
 
   return (
-    <div className="db">
+    <div className="db" ref={dbBox}>
       <div className="db-head">
         <input className="db-title" value={db.title} placeholder="새 데이터베이스" readOnly={readOnly} onChange={(e) => set({ title: e.target.value }, 'dbtitle')} />
         <div className="db-tools">
@@ -429,11 +448,10 @@ export function DatabaseView({ b, patch, readOnly }: Props) {
           </div>
         )
       })()}
-      {propMenu && <div className="click-away" onClick={() => setPropMenu(null)} />}
 
       {row && (
-        <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(null) }}>
-          <div className="modal row-modal">
+        <div className="overlay">
+          <div className="modal row-modal" ref={rowBox}>
             <div className="modal-head">
               <input className="row-title" autoFocus={!row.title} value={row.title} placeholder="제목 없음" readOnly={readOnly} onChange={(e) => setRow(row.id, { title: e.target.value })} />
               <button onClick={() => setOpen(null)}>닫기</button>

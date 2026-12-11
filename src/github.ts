@@ -297,9 +297,12 @@ export async function syncNow(pushOnly: unknown = false) {
     for (const id of [...getState().dirty]) {
       const page = getState().pages[id]
       if (!page) continue
+      // A page waits for its attachments, so no other device is pointed at a file that is not all there yet.
+      const text = JSON.stringify(page, null, 1)
+      if (getState().pendingFiles.some((f) => text.includes(f.replace(/(\.p\d+(?:\.[a-z0-9]+)?)\.\d+$/, '$1')))) { again = true; continue }
       const before = page.updatedAt
       const old = getState().shas[id]
-      const sha = await putFile(cfg, cfg.owner, cfg.repo, cfg.branch, `pages/${id}.json`, JSON.stringify(page, null, 1), getState().shas[id])
+      const sha = await putFile(cfg, cfg.owner, cfg.repo, cfg.branch, `pages/${id}.json`, text, getState().shas[id])
       pushes.push(Date.now())
       if (!sha) { again = true; continue }
       if (old && old !== sha) (replaced[id] ??= new Set()).add(old)

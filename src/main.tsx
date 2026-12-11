@@ -12,3 +12,21 @@ load().then(() => { startSync(); startRelay() })
 if ('serviceWorker' in navigator && location.protocol === 'https:' && location.hostname !== 'localhost') {
   navigator.serviceWorker.register('./sw.js').catch(() => {})
 }
+
+// A new version on the web: an installed app can stay open for days, so look for it whenever the app comes back
+// to the front, and switch over when nothing is being typed.
+const mine = document.querySelector<HTMLScriptElement>('script[type=module][src*="assets/"]')?.getAttribute('src')
+if (mine && /^https?:$/.test(location.protocol)) {
+  let found = false
+  const look = async () => {
+    try {
+      const html = await (await fetch('./index.html', { cache: 'no-store' })).text()
+      const theirs = /src="([^"]*assets\/index-[^"]+\.js)"/.exec(html)?.[1]
+      found ||= !!theirs && theirs !== mine
+    } catch { /* offline */ }
+    const busy = document.activeElement instanceof HTMLElement && (document.activeElement.isContentEditable || /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))
+    if (found && !busy) location.reload()
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') look() })
+  setInterval(look, 5 * 60000)
+}

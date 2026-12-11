@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FileCtx } from './Blocks'
 import { Editor, ReadOnlyBlocks } from './Editor'
 import { connect, disconnect, fetchShared, invite, linkCode, readLink, saveRelay, publicFileUrl, publish, shareUrl, syncNow, unpublish } from './github'
+import { useLayer } from './layers'
 import { Page, appBase, childrenOf, createPage, deletePage, duplicatePage, movePage, restorePage, toast, updatePage, useStore } from './store'
 
 function useHash() {
@@ -47,12 +48,13 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
     const f = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPanel('search') }
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') { e.preventDefault(); setNavHidden((v) => !v) }
-      if (e.key === 'Escape') { setPanel(null); setMore(false) }
     }
     window.addEventListener('keydown', f)
     return () => window.removeEventListener('keydown', f)
   }, [])
 
+  useLayer(more, () => setMore(false), () => document.querySelector('.topbar .more'))
+  useLayer(navOpen, () => setNavOpen(false), () => document.querySelector('.sidebar'))
   if (!loaded) return null
   const trail: Page[] = []
   for (let p = page; p; p = p.parentId ? pages[p.parentId] : undefined) trail.unshift(p)
@@ -303,9 +305,11 @@ function Help({ onClose }: { onClose: () => void }) {
 }
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement | null>(null)
+  useLayer(true, onClose, () => box.current)
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-label={title}>
+    <div className="overlay">
+      <div className="modal" role="dialog" aria-label={title} ref={box}>
         <div className="modal-head"><h2>{title}</h2><button onClick={onClose}>✕</button></div>
         {children}
       </div>
