@@ -139,14 +139,22 @@ const blobB64 = (b: Blob) => new Promise<string>((res, rej) => {
   r.onerror = () => rej(r.error)
   r.readAsDataURL(b)
 })
-export const MAX_FILE = 25 * 1024 * 1024
+/** GitHub's own limit for one file. */
+export const MAX_FILE = 100 * 1024 * 1024
+/** GitHub's web API refuses uploads much above 25 MB (measured: 25 MB passes, 30 MB fails), so a larger file
+ *  is stored as several parts of this size: `files/<id>.p<count><ext>.0`, `.1`, … and put together again when read. */
+export const PART = 20 * 1024 * 1024
+/** How many parts a path stands for (1 = stored as one file). */
+const partCount = (path: string) => Number(/^files\/[0-9a-f]+\.p(\d+)(?:\.[a-z0-9]+)?$/.exec(path)?.[1] ?? 1)
+const partPaths = (path: string) => (partCount(path) > 1 ? Array.from({ length: partCount(path) }, (_, i) => `${path}.${i}`) : [path])
 
 export async function storeFile(file: File) {
-  if (file.size > MAX_FILE) throw new Error('25MB보다 큰 파일은 올릴 수 없어요')
+  if (file.size >= MAX_FILE) throw new Error('100MB 이상인 파일은 올릴 수 없어요 (GitHub 한도)')
   const ext = (/\.[A-Za-z0-9]{1,8}$/.exec(file.name)?.[0] ?? '').toLowerCase()
-  const path = `files/${uid()}${ext}`
+  const n = Math.ceil(file.size / PART)
+  const path = `files/${uid()}${n > 1 ? `.p${n}` : ''}${ext}`
   await set(`file:${path}`, file)
-  setState({ pendingFiles: [...getState().pendingFiles, path] })
+  setState({ pendingFiles: [...getState().pendingFiles, ...partPaths(path)] })
   notifyEdit()
   return { src: `gh:${path}`, name: file.name, size: file.size }
 }
@@ -156,11 +164,15 @@ async function fileBlob(path: string): Promise<Blob> {
   if (local) return local
   const cfg = getState().cfg
   if (!cfg) throw new Error('GitHub에 연결하면 볼 수 있어요')
-  const r = await gh(cfg.token, `/repos/${cfg.owner}/${cfg.repo}/contents/${path}?ref=${cfg.branch}`, {
-    headers: { Accept: 'application/vnd.github.raw+json' },
-  })
-  if (!r.ok) await fail(r, '파일 받기')
-  const b = await r.blob()
+  const got: Blob[] = []
+  for (const part of partPaths(path)) {
+    const r = await gh(cfg.token, `/repos/${cfg.owner}/${cfg.repo}/contents/${part}?ref=${cfg.branch}`, {
+      headers: { Accept: 'application/vnd.github.raw+json' },
+    })
+    if (!r.ok) await fail(r, '파일 받기')
+    got.push(await r.blob())
+  }
+  const b = got.length > 1 ? new Blob(got) : got[0]
   await set(`file:${path}`, b)
   return b
 }
@@ -178,9 +190,13 @@ export const publicFileUrl = (owner: string, repo: string) => async (src: string
   const path = src.slice(3)
   let u = urls.get(`public:${path}`)
   if (!u) {
-    const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/${path}`)
-    if (!r.ok) throw new Error('파일을 찾을 수 없어요')
-    u = URL.createObjectURL(typed(await r.blob(), path))
+    const got: Blob[] = []
+    for (const part of partPaths(path)) {
+      const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/${part}`)
+      if (!r.ok) throw new Error('파일을 찾을 수 없어요')
+      got.push(await r.blob())
+    }
+    u = URL.createObjectURL(typed(new Blob(got), path))
     urls.set(`public:${path}`, u)
   }
   return u
@@ -261,8 +277,11 @@ export async function syncNow(pushOnly: unknown = false) {
     const hold = pushOnly === 'poll' && typing
     if (!hold) {
     if (getState().pendingFiles.length || getState().dirty.length) busy()
-    for (const path of [...getState().pendingFiles]) {
-      const blob = (await get(`file:${path}`)) as Blob | undefined
+    // One upload per round, so that pages keep syncing between the parts of a large file.
+    for (const path of getState().pendingFiles.slice(0, 1)) {
+      const part = /^(.+\.p\d+(?:\.[a-z0-9]+)?)\.(\d+)$/.exec(path)
+      const whole = (await get(`file:${part ? part[1] : path}`)) as Blob | undefined
+      const blob = whole && part ? whole.slice(Number(part[2]) * PART, (Number(part[2]) + 1) * PART) : whole
       if (blob) {
         const r = await gh(cfg.token, `${base}/contents/${path}`, {
           method: 'PUT',
@@ -271,6 +290,7 @@ export async function syncNow(pushOnly: unknown = false) {
         if (!r.ok && r.status !== 422) await fail(r, '파일 올리기') // 422: already there
       }
       setState({ pendingFiles: getState().pendingFiles.filter((p) => p !== path) })
+      if (getState().pendingFiles.length) again = true
     }
 
     // Upload what changed here, one file at a time.
@@ -352,12 +372,15 @@ export async function publish(page: Page): Promise<{ url: string; shareId: strin
   // (page comments are left out too: only the fields listed below are copied)
   for (const b of blocks) {
     if (!b.src?.startsWith('gh:')) continue
-    const path = b.src.slice(3)
-    const r = await gh(cfg.token, `/repos/${cfg.login}/${cfg.publicRepo}/contents/${path}`, {
-      method: 'PUT',
-      body: JSON.stringify({ message: `add ${path}`, content: await blobB64(await fileBlob(path)) }),
-    })
-    if (!r.ok && r.status !== 422) await fail(r, '첨부 파일 공개')
+    const whole = await fileBlob(b.src.slice(3))
+    const parts = partPaths(b.src.slice(3))
+    for (let i = 0; i < parts.length; i++) {
+      const r = await gh(cfg.token, `/repos/${cfg.login}/${cfg.publicRepo}/contents/${parts[i]}`, {
+        method: 'PUT',
+        body: JSON.stringify({ message: `add ${parts[i]}`, content: await blobB64(parts.length > 1 ? whole.slice(i * PART, (i + 1) * PART) : whole) }),
+      })
+      if (!r.ok && r.status !== 422) await fail(r, '첨부 파일 공개')
+    }
   }
   const copy = { title: page.title, icon: page.icon, cover: page.cover, v: page.v, blocks, updatedAt: page.updatedAt }
   const ok = await putFile(cfg, cfg.login, cfg.publicRepo, undefined, path, JSON.stringify(copy), sha)
