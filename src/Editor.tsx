@@ -152,11 +152,27 @@ function placeCaret(el: HTMLElement, offset: number) {
 export function numbering(blocks: Block[]) {
   const out: number[] = []
   blocks.forEach((b, i) => {
-    const prev = blocks[i - 1]
-    out.push(b.type === 'number' ? (prev?.type === 'number' && (prev.indent ?? 0) === (b.indent ?? 0) ? out[i - 1] + 1 : 1) : 0)
+    if (b.type !== 'number') return out.push(0)
+    // The item before this one on the same level; deeper items in between belong to that item and don't break the count.
+    const level = b.indent ?? 0
+    let j = i - 1
+    while (j >= 0 && (blocks[j].indent ?? 0) > level) j--
+    out.push(j >= 0 && blocks[j].type === 'number' && (blocks[j].indent ?? 0) === level ? out[j] + 1 : 1)
   })
   return out
 }
+
+const ROMAN: [number, string][] = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]
+/** 1. 2. 3. on the first level, a. b. c. one level in, i. ii. iii. the next, then round again. */
+export function numberLabel(n: number, indent = 0) {
+  const kind = indent % 3
+  if (kind === 0) return `${n}.`
+  let out = ''
+  if (kind === 1) for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) out = String.fromCharCode(97 + ((k - 1) % 26)) + out
+  else for (const [v, r] of ROMAN) while (n >= v) { out += r; n -= v }
+  return `${out}.`
+}
+const BULLETS = ['•', '◦', '▪']
 
 /** Indexes of blocks hidden inside a collapsed toggle. */
 function hiddenSet(blocks: Block[]) {
@@ -179,8 +195,8 @@ function subtreeEnd(blocks: Block[], i: number) {
 
 function Prefix({ b, number, onCheck, onToggle }: { b: Block; number: number; onCheck?: (v: boolean) => void; onToggle?: () => void }) {
   if (b.type === 'todo') return <input type="checkbox" checked={!!b.checked} disabled={!onCheck} onChange={(e) => onCheck?.(e.target.checked)} />
-  if (b.type === 'bullet') return <span className="marker">•</span>
-  if (b.type === 'number') return <span className="marker">{number}.</span>
+  if (b.type === 'bullet') return <span className="marker">{BULLETS[(b.indent ?? 0) % 3]}</span>
+  if (b.type === 'number') return <span className="marker">{numberLabel(number, b.indent)}</span>
   if (b.type === 'toggle') return <button className="marker arrow" tabIndex={-1} aria-label="토글 열기/닫기" onClick={onToggle}>{b.collapsed ? '▸' : '▾'}</button>
   if (b.type === 'callout') return <span className="marker">💡</span>
   return null
@@ -736,7 +752,8 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       if (b.type === 'code' && !mod) { document.execCommand('insertLineBreak'); return onInput(b, el) }
-      if ((KEEPS_TYPE.includes(b.type) || b.type === 'toggle') && text === '') return patch(b.id, { type: 'text', indent: 0 })
+      // Enter on an empty list item steps one level out; on the first level it ends the list.
+      if ((KEEPS_TYPE.includes(b.type) || b.type === 'toggle') && text === '') return patch(b.id, (b.indent ?? 0) > 0 ? { indent: (b.indent ?? 0) - 1 } : { type: 'text' })
       let tailHtml = ''
       if (b.type !== 'code') {
         const r = getSelection()!.getRangeAt(0)
@@ -787,7 +804,10 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
     } else if (e.key === 'Tab') {
       e.preventDefault()
       if (b.type === 'code') { document.execCommand('insertText', false, '  '); return }
-      patch(b.id, { indent: Math.max(0, Math.min(6, (b.indent ?? 0) + (e.shiftKey ? -1 : 1))) })
+      // A block can sit at most one level deeper than the block above it.
+      const most = i > 0 ? Math.min(6, (blocks[i - 1].indent ?? 0) + 1) : 0
+      const next = e.shiftKey ? Math.max(0, (b.indent ?? 0) - 1) : Math.min(most, (b.indent ?? 0) + 1)
+      if (next !== (b.indent ?? 0)) patch(b.id, { indent: next })
     } else if ((e.key === 'ArrowUp' && at === 0) || (e.key === 'ArrowDown' && at === text.length)) {
       const dir = e.key === 'ArrowUp' ? -1 : 1
       let j = i + dir
@@ -1019,7 +1039,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
             <button aria-label="아래에 블록 추가" {...keep(() => insertAfter(tb, { ...newBlock(), indent: tb.indent }))}>＋</button>
             <button aria-label="블록 종류 바꾸기" {...keep(() => setMenu({ kind: 'block', id: tb.id, sub: 'turn' }))}>⇄</button>
             <button aria-label="내어쓰기" {...keep(() => patch(tb.id, { indent: Math.max(0, (tb.indent ?? 0) - 1) }))}>⇤</button>
-            <button aria-label="들여쓰기" {...keep(() => patch(tb.id, { indent: Math.min(6, (tb.indent ?? 0) + 1) }))}>⇥</button>
+            <button aria-label="들여쓰기" {...keep(() => { const k = blocks.findIndex((x) => x.id === tb.id); patch(tb.id, { indent: Math.min(k > 0 ? (blocks[k - 1].indent ?? 0) + 1 : 0, 6, (tb.indent ?? 0) + 1) }) })}>⇥</button>
             <button aria-label="굵게" {...keep(() => format('bold'))}><b>B</b></button>
             <button aria-label="기울임" {...keep(() => format('italic'))}><i>I</i></button>
             <button aria-label="위로 옮기기" {...keep(() => { stay(); nudge(tb, -1) })}>↑</button>
