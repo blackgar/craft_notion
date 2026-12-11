@@ -98,7 +98,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .gutter { position: absolute; left: -50px; top: 3px; display: flex; gap: 0; opacity: 0; transition: opacity .1s; }
 .row-wrap:hover > .gutter, .gutter:focus-within { opacity: 1; }
 .gutter button { padding: 2px 4px; color: var(--muted); font-size: 14px; line-height: 1.3; }
-.gutter .grip { cursor: grab; letter-spacing: -3px; padding-right: 7px; }
+.gutter .grip { cursor: grab; display: inline-flex; align-items: center; justify-content: center; }
+.gutter .grip svg { display: block; pointer-events: none; }
 .row-wrap:has(.block.h1) > .gutter { top: 28px; }
 .row-wrap:has(.block.h2) > .gutter { top: 20px; }
 .row-wrap:has(.block.h3) > .gutter { top: 12px; }

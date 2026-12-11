@@ -899,7 +899,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
                 onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', b.id); const rowEl = e.currentTarget.closest('.row-wrap'); if (rowEl) e.dataTransfer.setDragImage(rowEl, 60, 12); setDrag({ id: b.id }); setMenu(null) }}
                 onDragEnd={() => setDrag(null)}
                 onClick={() => { if (!sel.includes(b.id)) setSel([b.id]); setMenu(menu?.kind === 'block' && menu.id === b.id ? null : { kind: 'block', id: b.id }) }}
-              >⋮⋮</button>
+              ><svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true">{[3, 8, 13].map((y) => [2.5, 7.5].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.4" fill="currentColor" />))}</svg></button>
             </div>
             <BlockBody
               b={b}
