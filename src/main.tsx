@@ -4,6 +4,8 @@ import { startSync } from './github'
 import { startRelay } from './relay'
 import { load } from './store'
 import { initAuth } from './auth'
+import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
+import '@fontsource-variable/hahmlet'
 import './styles.css'
 
 createRoot(document.getElementById('root')!).render(<App />)

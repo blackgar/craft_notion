@@ -212,3 +212,7 @@ GitHub **개인 액세스 토큰**을 앱 설정에 붙여 넣는다. 토큰은 
 - 다른 사람이 로그인하거나 로그아웃하면 기기의 노트를 모두 지운다.
 - 설정 방법: `docs/LOGIN-SETUP.md`.
 - 가입: 초대 명단(`invites` 표, `admins`만 관리)에 있는 이메일만 가입된다. 검사는 Supabase의 Before User Created 훅(`hook_invited_only`)이 서버에서 한다. 이메일 확인 뒤 첫 로그인에서 보관함 키가 만들어진다. 새 구성원은 초대 링크(`#/link/…`, 토큰 포함)로 저장소에 연결되고, 링크는 주소창에서 바로 지워 세션에만 둔다. 설정 방법: `docs/SIGNUP-SETUP.md`.
+
+## 20. 디자인 (frontend-design, 2026-12-11)
+
+종이·먹·쪽빛 색과 Pretendard(본문) + Hahmlet(제목류) 글꼴. 로그인 화면 왼쪽만 공책 줄 패널로 꾸미고, 앱 안은 조용하게 둔다. 색과 크기 값, 전후 비교는 `docs/Procedure.md` 7장.

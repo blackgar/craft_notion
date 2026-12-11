@@ -140,7 +140,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
               <span key={p.id}>{i > 0 && ' / '}<a href={`#/p/${p.id}`}>{p.icon} {p.title || '새 페이지'}</a></span>
             ))}
           </div>
-          {page?.space && <span className="chip" title={page.ownerName ? `${page.ownerName}님이 공유` : undefined}>{page.access === 'view' ? (ro ? '보기 전용' : '공유 · 보기만') : '공유 · 함께 편집'}</span>}
+          {page?.space && <span className="space-chip" title={page.ownerName ? `${page.ownerName}님이 공유` : undefined}>{page.access === 'view' ? (ro ? '보기 전용' : '공유 · 보기만') : '공유 · 함께 편집'}</span>}
           <SyncBadge />
           {page && <button className="primary" onClick={() => setPanel('share')}>공유</button>}
           {page && <button title="즐겨찾기" aria-label="즐겨찾기" onClick={() => updatePage(page.id, (p) => ({ ...p, favorite: !p.favorite }))}>{page.favorite ? '★' : '☆'}</button>}
@@ -362,10 +362,11 @@ function SyncBadge() {
   const sync = useStore((s) => s.sync)
   const dirty = useStore((s) => s.dirty.length)
   const live = useStore((s) => s.live)
-  if (!cfg) return <span className="badge">이 기기에만 저장됨</span>
+  if (!cfg) return <span className="badge local" title="이 기기에만 저장됨"><i className="sync-dot" /><span className="sync-text">이 기기에만 저장됨</span></span>
   const text = sync.status === 'error' ? `오류: ${sync.message}` : sync.status === 'syncing' ? '동기화 중…' : dirty ? `올릴 변경 ${dirty}개` : '동기화됨'
   const mark = live ? '⚡ ' : ''
-  return <button className={`badge ${sync.status}`} title={`${cfg.owner}/${cfg.repo}`} onClick={() => syncNow()}>{mark}{text}</button>
+  const state = sync.status === 'error' ? 'error' : sync.status === 'syncing' || dirty ? 'pending' : 'ok'
+  return <button className={`badge ${state}`} title={`${text} · ${cfg.owner}/${cfg.repo}`} aria-label={text} onClick={() => syncNow()}><i className="sync-dot" /><span className="sync-text">{mark}{text}</span></button>
 }
 
 function Toasts() {
@@ -597,8 +598,29 @@ const linkUp = (l: { token: string; repo: string }) => {
   return s.auth === 'off' ? connect(l.token, l.repo) : saveConnection(l.token, l.repo, s.user?.name ?? '')
 }
 
+/** Sign-in screens: on a wide window the left half shows what the app is, as a small page on ruled notebook paper. */
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return <div className="auth-screen"><div className="modal"><div className="auth-brand">CraftNotion</div><h2>{title}</h2>{children}</div></div>
+  return (
+    <div className="auth-screen">
+      <aside className="auth-aside" aria-hidden="true">
+        <div className="wordmark">CraftNotion</div>
+        <p className="tagline">가족이 함께 쓰는 노트.<br />기록은 우리 GitHub 저장소에 남아요.</p>
+        <div className="sheet">
+          <div className="sheet-title">토요일 계획</div>
+          <div className="sheet-row"><i className="box on" />장보기 목록 정리</div>
+          <div className="sheet-row"><i className="box" />할머니 댁 가는 시간 정하기</div>
+          <div className="sheet-row"><i className="dot" />오후 3시 분리수거</div>
+        </div>
+      </aside>
+      <main className="auth-panel">
+        <div className="auth-box">
+          <div className="auth-brand">CraftNotion</div>
+          <h2>{title}</h2>
+          {children}
+        </div>
+      </main>
+    </div>
+  )
 }
 
 function SignUp({ back }: { back: () => void }) {
