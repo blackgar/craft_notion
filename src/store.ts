@@ -150,6 +150,15 @@ export function setState(patch: Partial<State>) {
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => sel(state))
 }
+/** Shared between the editor and the live relay. */
+export const typingState = {
+  /** Id of the block in which a syllable is being composed (Korean and other input methods), or ''. */
+  composing: '',
+  /** Blocks whose text another device just changed: the editor shows these even in the block being typed in. */
+  remote: new Set<string>(),
+  onComposed: null as (() => void) | null,
+}
+
 /** Called after every local edit; the sync engine uses it to schedule an upload. */
 export const onEdit = (l: () => void) => { editListeners.add(l); return () => { editListeners.delete(l) } }
 export const notifyEdit = () => editListeners.forEach((l) => l())

@@ -2,7 +2,8 @@ import { DragEvent, KeyboardEvent, useEffect, useLayoutEffect, useRef, useState 
 import { Columns, Comments, DatabaseView, Equation, Media, PageLink, Table, Toc, shrinkImage } from './Blocks'
 import { storeFile } from './github'
 import { plain, sanitize } from './inline'
-import { Block, BlockType, Page, appBase, createPage, esc, newBlock, newDatabase, redo, toast, uid, undo, updatePage, useStore } from './store'
+import { shiftCaret } from './merge'
+import { Block, BlockType, Page, appBase, createPage, esc, newBlock, newDatabase, redo, toast, typingState, uid, undo, updatePage, useStore } from './store'
 
 export const TYPES: { type: BlockType; label: string; hint: string; icon: string; variant?: string }[] = [
   { type: 'text', label: '텍스트', hint: '', icon: 'T' },
@@ -1078,7 +1079,16 @@ function EditableText(props: {
   // A layout effect, so that after undo the text is back before the editor returns the caret.
   useLayoutEffect(() => {
     const el = ref.current
-    if (el && document.activeElement !== el && sanitize(el.innerHTML) !== block.text) el.innerHTML = block.text
+    if (!el) return
+    const remote = typingState.remote.delete(block.id)
+    if (sanitize(el.innerHTML) === block.text) return
+    if (document.activeElement !== el) { el.innerHTML = block.text; return }
+    if (!remote) return
+    // Another device changed this block while it is being typed in: show it, and keep the caret where it belongs.
+    const before = el.textContent ?? ''
+    const caret = caretOffset(el)
+    el.innerHTML = block.text
+    placeCaret(el, shiftCaret(before, el.textContent ?? '', caret))
   }, [block.text])
   return (
     <div
@@ -1090,6 +1100,8 @@ function EditableText(props: {
       spellCheck={false}
       data-placeholder={PLACEHOLDER[block.type] ?? ''}
       onInput={(e) => props.onInput(e.currentTarget)}
+      onCompositionStart={() => { typingState.composing = block.id }}
+      onCompositionEnd={() => setTimeout(() => { typingState.composing = ''; typingState.onComposed?.() }, 0)}
       onKeyDown={props.onKeyDown}
       onPaste={props.onPaste}
       onBlur={props.onBlur}
