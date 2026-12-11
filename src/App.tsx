@@ -435,7 +435,6 @@ function Settings({ onClose }: { onClose: () => void }) {
   const [canEdit, setCanEdit] = useState(true)
   const shared = useStore((s) => s.shared)
   const auth = useStore((s) => s.auth)
-  const [sharedRepo, setSharedRepo] = useState('')
   const a = useAction()
   return (
     <Modal title="설정" onClose={onClose}>
@@ -444,17 +443,7 @@ function Settings({ onClose }: { onClose: () => void }) {
         <>
           {auth === 'in' && <h3>저장소</h3>}
           <p><b>{cfg.login}</b> 계정으로 <b>{cfg.owner}/{cfg.repo}</b> 저장소에 연결돼 있어요.</p>
-          {shared
-            ? <p>공유 페이지는 <b>{shared.owner}/{shared.repo}</b> 저장소에 있어요.</p>
-            : (
-              <>
-                <p className="muted">함께 쓰는 저장소를 연결하면 '공유 페이지'가 생겨요. 두 사람의 토큰이 모두 이 저장소에 쓸 수 있어야 해요.</p>
-                <div className="line">
-                  <input placeholder="공유 저장소 (예: notes-shared)" value={sharedRepo} onChange={(e) => setSharedRepo(e.target.value)} />
-                  <button className="primary" disabled={a.busy || !sharedRepo.trim()} onClick={() => a.run(async () => { await linkUp({ token: cfg.token, repo: repoName(cfg), shared: sharedRepo }); return '공유 저장소를 연결했어요.' })}>연결</button>
-                </div>
-              </>
-            )}
+          {shared && <p className="muted">내 개인 페이지는 이 저장소의 <code>{cfg.dir || '맨 위'}</code> 폴더에, 공유 페이지는 <code>common</code> 폴더에 있어요. 이 기기는 이 두 곳만 내려받아요.</p>}
           <h3>사용자 초대</h3>
           <p className="muted">GitHub 사용자를 이 워크스페이스 저장소의 협업자로 추가해요. 초대받은 사람은 자기 토큰으로 <code>{cfg.owner}/{cfg.repo}</code>를 입력해 연결하면 돼요.</p>
           <div className="line">
@@ -480,8 +469,7 @@ function Settings({ onClose }: { onClose: () => void }) {
           </ol>
           <label className="field">토큰<input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>
           <label className="field">저장소<input value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
-          <label className="field">공유 저장소 (선택)<input placeholder="함께 쓰는 저장소가 있을 때만" value={sharedRepo} onChange={(e) => setSharedRepo(e.target.value)} /></label>
-          <button className="primary" disabled={a.busy || !token || !repo} onClick={() => a.run(async () => { await linkUp({ token: token.trim(), repo, shared: sharedRepo }); return '연결했어요.' })}>
+          <button className="primary" disabled={a.busy || !token || !repo} onClick={() => a.run(async () => { await linkUp({ token: token.trim(), repo }); return '연결했어요.' })}>
             {a.busy ? '연결 중…' : '연결'}
           </button>
           <p className="muted">토큰은 이 기기의 브라우저 저장소에만 보관돼요.</p>
@@ -543,7 +531,7 @@ function QrCode({ text }: { text: string }) {
 }
 
 /** Reads a connection code with the camera. */
-function Scanner({ busy, onRead }: { busy: boolean; onRead: (l: { token: string; repo: string; shared?: string }) => void }) {
+function Scanner({ busy, onRead }: { busy: boolean; onRead: (l: { token: string; repo: string }) => void }) {
   const [on, setOn] = useState(false)
   const [err, setErr] = useState('')
   const video = useRef<HTMLVideoElement | null>(null)
@@ -592,9 +580,9 @@ function Scanner({ busy, onRead }: { busy: boolean; onRead: (l: { token: string;
 
 /** Opened from a connection code read by the phone's own camera app. */
 /** Connects this device. With sign-in on, the connection is also kept (encrypted) for the person's other devices. */
-const linkUp = (l: { token: string; repo: string; shared?: string }) => {
+const linkUp = (l: { token: string; repo: string }) => {
   const s = getState()
-  return s.auth === 'off' ? connect(l.token, l.repo, l.shared ?? '') : saveConnection(l.token, l.repo, l.shared ?? '', s.user?.name ?? '')
+  return s.auth === 'off' ? connect(l.token, l.repo) : saveConnection(l.token, l.repo, s.user?.name ?? '')
 }
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
@@ -653,27 +641,21 @@ function Setup() {
   const [here] = useState(deviceConnection)
   const [name, setName] = useState(user?.name ?? '')
   const [token, setToken] = useState('')
-  const [repo, setRepo] = useState(here?.repo ?? '')
-  const [shared, setShared] = useState(here?.shared ?? '')
+  const [repo, setRepo] = useState(here?.repo ?? 'notes-data')
+  const [root, setRoot] = useState(!!here)
   const a = useAction()
   return (
     <Card title="연결 설정">
       <p className="muted"><b>{user?.email}</b>로 로그인했어요. 노트가 저장되는 GitHub 저장소를 한 번만 연결하면, 다음부터는 어느 기기에서든 로그인만 하면 돼요. 연결 정보는 내 비밀번호로 잠근 채 보관돼요.</p>
       <label className="field">표시 이름<input value={name} onChange={(e) => setName(e.target.value)} /></label>
-      {here && (
-        <p className="note">이 기기는 이미 <b>{here.repo}</b>에 연결돼 있어요.{' '}
-          <button className="primary" disabled={a.busy} onClick={() => a.run(() => saveConnection(here.token, repo || here.repo, shared, name))}>이 연결을 그대로 쓰기</button>
-        </p>
-      )}
-      <label className="field">GitHub 토큰<input type="password" autoComplete="off" placeholder={here ? '바꿀 때만 입력' : ''} value={token} onChange={(e) => setToken(e.target.value)} /></label>
-      <label className="field">개인 저장소<input placeholder="예: notes-data 또는 소유자/저장소" value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
-      <label className="field">공유 저장소<input placeholder="예: 소유자/notes-shared (없으면 비워 두기)" value={shared} onChange={(e) => setShared(e.target.value)} /></label>
+      <label className="field">GitHub 토큰<input type="password" autoComplete="off" placeholder={here ? '이 기기의 토큰을 그대로 쓰려면 비워 두기' : ''} value={token} onChange={(e) => setToken(e.target.value)} /></label>
+      <label className="field">저장소<input placeholder="예: notes-data 또는 소유자/저장소" value={repo} onChange={(e) => setRepo(e.target.value)} /></label>
+      <label className="check"><input type="checkbox" checked={root} onChange={(e) => setRoot(e.target.checked)} /> 이 저장소에 이미 있는 노트는 내 노트예요</label>
+      <p className="muted">{root ? '지금까지 쓰던 노트가 내 개인 페이지가 돼요. 한 사람만 고를 수 있어요.' : '내 개인 페이지를 둘 새 폴더가 만들어져요. 이미 있는 노트는 보이지 않아요.'}</p>
       <div className="line">
-        <button className="primary" disabled={a.busy || !(token || here) || !repo} onClick={() => a.run(() => saveConnection(token || here!.token, repo, shared, name))}>{a.busy ? '연결 중…' : '연결'}</button>
+        <button className="primary" disabled={a.busy || !(token || here) || !repo} onClick={() => a.run(() => saveConnection(token || here!.token, repo, name, root))}>{a.busy ? '연결 중…' : '연결'}</button>
         <button className="link" onClick={() => signOut()}>로그아웃</button>
       </div>
-      <h3>이미 연결한 기기가 있다면</h3>
-      <Scanner busy={a.busy} onRead={(l) => a.run(() => saveConnection(l.token, l.repo, l.shared ?? '', name))} />
       {a.note && <p className="note" role="alert">{a.note}</p>}
     </Card>
   )
@@ -751,7 +733,7 @@ function Share({ page, onClose }: { page: Page; onClose: () => void }) {
   return (
     <Modal title="공유" onClose={onClose}>
       <h3>함께 쓰는 사람과 공유</h3>
-      {!hasShared ? <p className="muted">설정에서 공유 저장소를 연결하면 쓸 수 있어요.</p> : !mine ? (
+      {!hasShared ? <p className="muted">로그인을 켜면 쓸 수 있어요.</p> : !mine ? (
         <p className="muted">{page.ownerName || '상대'}님이 공유한 페이지예요 ({now === 'view' ? '보기만' : '함께 편집'}). 공유 방식은 공유한 사람이 바꿀 수 있어요.</p>
       ) : (
         <>

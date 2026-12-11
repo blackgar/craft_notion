@@ -94,6 +94,8 @@ export interface Config {
   repo: string
   branch: string
   publicRepo: string
+  /** Folder inside the repository that this part of the workspace is kept in ('' = the top, 'common/' = the shared pages). */
+  dir?: string
 }
 
 /** Where changes are passed on live (a Supabase project), and the key they are encrypted with. Kept in the data repository as relay.json. */
@@ -118,7 +120,7 @@ export interface State {
   shas: Record<string, string>
   cfg: Config | null
   relay?: Relay | null
-  /** The repository both people use, its attachments waiting for upload, and its live relay. */
+  /** The folder both people use (same repository as `cfg`), its attachments waiting for upload, and its live relay. */
   shared?: Config | null
   pendingShared: string[]
   sharedRelay?: Relay | null

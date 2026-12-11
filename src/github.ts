@@ -64,39 +64,58 @@ async function ensureRepo(token: string, owner: string, repo: string, isPrivate:
 }
 
 /** `repoInput` is `name` (own repository, created when missing) or `owner/name` (one you were invited to). */
-export async function connect(token: string, repoInput: string, sharedInput = ''): Promise<Config> {
+/** `repoInput` is `name` (own repository, created when missing) or `owner/name`.
+ *  With sign-in (`who`), each person has a folder of their own in the repository and `common/` is the one both use:
+ *  only those two are ever read on a device. */
+export async function connect(token: string, repoInput: string, who?: { id: string; name: string; root?: boolean; dir?: string }): Promise<Config> {
   const u = await gh(token, '/user')
   if (!u.ok) await fail(u, 'GitHub 로그인')
   const login = (await u.json()).login as string
-  const open = async (input: string): Promise<Config> => {
-    const [a, b] = input.trim().split('/')
-    const owner = b ? a : login
-    const repo = b ?? a
-    const info = await ensureRepo(token, owner, repo, true, owner === login)
-    return { token, login, owner, repo, branch: info.default_branch, publicRepo: `${repo}-public` }
-  }
-  const cfg = await open(repoInput)
-  const shared = sharedInput.trim() ? await open(sharedInput) : null
-  if (shared && shared.owner === cfg.owner && shared.repo === cfg.repo) throw new Error('공유 저장소는 개인 저장소와 달라야 해요.')
+  const [a, b] = repoInput.trim().split('/')
+  const owner = b ? a : login
+  const repo = b ?? a
+  const info = await ensureRepo(token, owner, repo, true, owner === login)
+  const cfg: Config = { token, login, owner, repo, branch: info.default_branch, publicRepo: `${repo}-public`, dir: '' }
+  if (who) cfg.dir = who.dir ?? (await join(cfg, who))
+  const shared = who ? { ...cfg, dir: 'common/' } : null
   eng[''] = newEng(); eng.shared = newEng()
   const mine = Object.values(getState().pages).filter((p) => !p.seed).map((p) => p.id)
   setState({ cfg, shared, shas: {}, dirty: mine })
   await syncNow()
   return cfg
 }
+
+/** Finds this person's folder in `people.json`, or gives them one. The notes that were in the repository before
+ *  sign-in existed sit at the top; one person, the one who says they are theirs, keeps using that place. */
+async function join(cfg: Config, who: { id: string; name: string; root?: boolean }) {
+  const path = `/repos/${cfg.owner}/${cfg.repo}/contents/people.json`
+  const r = await gh(cfg.token, `${path}?ref=${cfg.branch}`)
+  if (!r.ok && r.status !== 404) await fail(r, '사용자 목록 받기')
+  const file = r.ok ? ((await r.json()) as { content: string; sha: string }) : null
+  let people: Record<string, { name: string; dir: string }> = {}
+  try { if (file) people = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\s/g, '')), (c) => c.charCodeAt(0)))) } catch { /* unreadable: written again below */ }
+  const had = people[who.id]
+  const dir = had ? had.dir : who.root && !Object.values(people).some((p) => p.dir === '') ? '' : `u/${who.id.replace(/[^0-9a-z]/gi, '').slice(0, 12)}/`
+  if (!had || had.name !== who.name) {
+    people[who.id] = { name: who.name, dir }
+    const w = await gh(cfg.token, path, { method: 'PUT', body: JSON.stringify({ message: 'update people.json', content: toB64(JSON.stringify(people, null, 1)), sha: file?.sha, branch: cfg.branch }) })
+    if (!w.ok) await fail(w, '사용자 등록')
+  }
+  return dir
+}
 export const repoName = (c?: Config | null) => (c ? `${c.owner}/${c.repo}` : '')
 
 /** A link that connects another device to the same workspace. It carries the token, so it is only ever shown as a QR code. */
 export function linkCode(cfg: Config) {
-  const data = btoa(JSON.stringify({ t: cfg.token, r: `${cfg.owner}/${cfg.repo}`, s: repoName(getState().shared) || undefined })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  const data = btoa(JSON.stringify({ t: cfg.token, r: `${cfg.owner}/${cfg.repo}`, })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
   return `${appBase()}#/link/${data}`
 }
 /** Reads what `linkCode` wrote: the whole link, or only the part after `#/link/`. */
-export function readLink(text: string): { token: string; repo: string; shared?: string } | null {
+export function readLink(text: string): { token: string; repo: string } | null {
   try {
     const data = (/#\/link\/([\w-]+)/.exec(text)?.[1] ?? text).replace(/-/g, '+').replace(/_/g, '/')
     const o = JSON.parse(atob(data))
-    return typeof o.t === 'string' && typeof o.r === 'string' ? { token: o.t, repo: o.r, shared: typeof o.s === 'string' ? o.s : undefined } : null
+    return typeof o.t === 'string' && typeof o.r === 'string' ? { token: o.t, repo: o.r } : null
   } catch { return null }
 }
 
@@ -104,7 +123,7 @@ export function readLink(text: string): { token: string; repo: string; shared?: 
 export async function saveRelay(relay: Relay | null, sp: Space = '') {
   const cfg = cfgOf(sp)
   if (!cfg) throw new Error('먼저 GitHub를 연결해 주세요.')
-  const path = `/repos/${cfg.owner}/${cfg.repo}/contents/relay.json`
+  const path = `/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.dir ?? ''}relay.json`
   const now = await gh(cfg.token, `${path}?ref=${cfg.branch}`)
   const sha = now.ok ? ((await now.json()).sha as string) : undefined
   const r = relay
@@ -172,7 +191,7 @@ async function fileBlob(path: string, sp: Space = ''): Promise<Blob> {
   if (!cfg) throw new Error('GitHub에 연결하면 볼 수 있어요')
   const got: Blob[] = []
   for (const part of partPaths(path)) {
-    const ask = (c: Config) => gh(c.token, `/repos/${c.owner}/${c.repo}/contents/${part}?ref=${c.branch}`, { headers: { Accept: 'application/vnd.github.raw+json' } })
+    const ask = (c: Config) => gh(c.token, `/repos/${c.owner}/${c.repo}/contents/${c.dir ?? ''}${part}?ref=${c.branch}`, { headers: { Accept: 'application/vnd.github.raw+json' } })
     let r = await ask(cfg)
     // A page that has just moved between the two repositories can still have its file in the other one.
     const other = cfgOf(sp ? '' : 'shared')
@@ -226,7 +245,7 @@ export async function share(id: string, access: 'none' | 'view' | 'edit') {
   const root = getState().pages[id]
   if (!root) return id
   const to: Space = access === 'none' ? '' : 'shared'
-  if (to && !getState().shared) throw new Error('공유 저장소가 연결되어 있지 않아요. 설정에서 먼저 연결해 주세요.')
+  if (to && !getState().shared) throw new Error('공유 페이지는 로그인을 켠 뒤에 쓸 수 있어요.')
   const from = spaceOf(root)
   if (from !== to) {
     for (const p of treeOf(id)) for (const b of p.blocks) {
@@ -257,6 +276,7 @@ export async function syncNow(pushOnly: unknown = false) {
     if (!cfg) continue
     const e = eng[sp]
     const base = `/repos/${cfg.owner}/${cfg.repo}`
+    const dir = cfg.dir ?? ''
     if (pushOnly !== true || (!sp && Object.values(getState().pages).some((p) => p.seed))) {
     // A 304 answer (nothing changed) doesn't count against GitHub's hourly request limit.
     const t = await gh(cfg.token, `${base}/git/trees/${cfg.branch}?recursive=1`, e.etag ? { headers: { 'If-None-Match': e.etag } } : {})
@@ -266,13 +286,15 @@ export async function syncNow(pushOnly: unknown = false) {
       e.etag = t.headers.get('etag') ?? ''
       let found = ''
       for (const e of (await t.json()).tree as { path: string; sha: string; type: string }[]) {
-        const m = /^pages\/([0-9a-f]+)\.json$/.exec(e.path)
+        if (!e.path.startsWith(dir)) continue // someone else's folder: never looked at
+        const rest = e.path.slice(dir.length)
+        const m = /^pages\/([0-9a-f]+)\.json$/.exec(rest)
         if (m && e.type === 'blob') remote[m[1]] = e.sha
-        if (e.path === 'relay.json') found = e.sha
+        if (rest === 'relay.json') found = e.sha
       }
       // The live relay's settings travel with the workspace, so they are entered on one device only.
       if (found !== e.relaySha) {
-        const r = found ? await gh(cfg.token, `${base}/contents/relay.json?ref=${cfg.branch}`, { headers: { Accept: 'application/vnd.github.raw+json' } }) : null
+        const r = found ? await gh(cfg.token, `${base}/contents/${dir}relay.json?ref=${cfg.branch}`, { headers: { Accept: 'application/vnd.github.raw+json' } }) : null
         const relay = r?.ok ? ((await r.json()) as Relay) : null
         if (!found || (relay?.url && relay.key && relay.secret)) { e.relaySha = found; setState(sp ? { sharedRelay: found ? relay : null } : { relay: found ? relay : null }) }
       }
@@ -290,7 +312,7 @@ export async function syncNow(pushOnly: unknown = false) {
     const changed = Object.entries(remote).filter(([id, sha]) => getState().shas[id] !== sha && !replaced[id]?.has(sha))
     if (changed.length) busy()
     for (let i = 0; i < changed.length; i += 6) await Promise.all(changed.slice(i, i + 6).map(async ([id, sha]) => {
-      const r = await gh(cfg.token, `${base}/contents/pages/${id}.json?ref=${cfg.branch}`, {
+      const r = await gh(cfg.token, `${base}/contents/${dir}pages/${id}.json?ref=${cfg.branch}`, {
         headers: { Accept: 'application/vnd.github.raw+json' },
       })
       if (!r.ok) await fail(r, '내려받기')
@@ -325,7 +347,7 @@ export async function syncNow(pushOnly: unknown = false) {
       const whole = (await get(`file:${part ? part[1] : path}`)) as Blob | undefined
       const blob = whole && part ? whole.slice(Number(part[2]) * PART, (Number(part[2]) + 1) * PART) : whole
       if (blob) {
-        const r = await gh(cfg.token, `${base}/contents/${path}`, {
+        const r = await gh(cfg.token, `${base}/contents/${dir}${path}`, {
           method: 'PUT',
           body: JSON.stringify({ message: `add ${path}`, content: await blobB64(blob), branch: cfg.branch }),
         })
@@ -344,7 +366,7 @@ export async function syncNow(pushOnly: unknown = false) {
       if (pendingOf(sp).some((f) => text.includes(f.replace(/(\.p\d+(?:\.[a-z0-9]+)?)\.\d+$/, '$1')))) { again = true; continue }
       const before = page.updatedAt
       const old = getState().shas[id]
-      const sha = await putFile(cfg, cfg.owner, cfg.repo, cfg.branch, `pages/${id}.json`, text, getState().shas[id])
+      const sha = await putFile(cfg, cfg.owner, cfg.repo, cfg.branch, `${dir}pages/${id}.json`, text, getState().shas[id])
       pushes.push(Date.now())
       if (!sha) { again = true; continue }
       if (old && old !== sha) (replaced[id] ??= new Set()).add(old)

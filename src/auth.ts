@@ -11,7 +11,7 @@ import { clear, del, get, set } from 'idb-keyval'
 import { connect, disconnect, repoName, syncNow } from './github'
 import { User, getState, setState } from './store'
 
-export interface Vault { token: string; repo: string; shared: string; name: string }
+export interface Vault { token: string; repo: string; dir: string; name: string }
 
 let client: SupabaseClient | null = null
 const KEY = 'vault-key'
@@ -41,7 +41,7 @@ async function readVault(): Promise<Vault | null> {
     const box = JSON.parse(data.data) as { iv: string; data: string }
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(box.iv) }, key, bytes(box.data))
     const v = JSON.parse(new TextDecoder().decode(plain)) as Vault
-    return typeof v.token === 'string' && typeof v.repo === 'string' ? v : null
+    return typeof v.token === 'string' && typeof v.repo === 'string' && typeof v.dir === 'string' ? v : null
   } catch { return null } // written with an earlier password: has to be entered again
 }
 
@@ -80,12 +80,13 @@ async function open(u: { id: string; email?: string | null }) {
   if (!v || !(await vaultKey())) return setState({ auth: 'setup' })
   setState({ user: who(u, v.name) })
   const s = getState()
-  const same = s.cfg?.token === v.token && repoName(s.cfg) === v.repo && repoName(s.shared) === (v.shared || '')
+  const here = !!s.cfg && repoName(s.cfg) === v.repo && (s.cfg.dir ?? '') === v.dir
+  const same = here && s.cfg!.token === v.token && !!s.shared
   if (!same) {
     // This device held another workspace (or none): start from what the repositories have.
     setState({ auth: 'opening' }) // the notes are fetched before anything is shown
-    if (s.cfg && repoName(s.cfg) !== v.repo) await wipe()
-    try { await connect(v.token, v.repo, v.shared) } catch (e) {
+    if (s.cfg && !here) await wipe()
+    try { await connect(v.token, v.repo, { id: u.id, name: v.name, dir: v.dir }) } catch (e) {
       // The stored token no longer works (revoked or expired): ask for a new one.
       setState({ auth: 'setup' })
       throw e
@@ -127,15 +128,18 @@ export async function signIn(email: string, password: string) {
 }
 
 /** Stores how to reach the notes, after checking that it works. */
-export async function saveConnection(token: string, repo: string, shared: string, name: string) {
-  const cfg = await connect(token.trim(), repo, shared)
-  const v: Vault = { token: token.trim(), repo: repoName(cfg), shared: repoName(getState().shared), name: name.trim() }
+export async function saveConnection(token: string, repo: string, name: string, root = false) {
+  const me = getState().user
+  if (!me) throw new Error('다시 로그인해 주세요.')
+  const shown = name.trim() || me.name
+  const cfg = await connect(token.trim(), repo, { id: me.id, name: shown, root })
+  const v: Vault = { token: token.trim(), repo: repoName(cfg), dir: cfg.dir ?? '', name: shown }
   await writeVault(v)
   const u = getState().user
   if (u) setState({ user: { ...u, name: v.name || u.name }, auth: 'in' })
 }
 /** The connection this device already has, for someone who used the app before sign-in existed. */
-export const deviceConnection = () => { const s = getState(); return s.cfg ? { token: s.cfg.token, repo: repoName(s.cfg), shared: repoName(s.shared) } : null }
+export const deviceConnection = () => { const s = getState(); return s.cfg ? { token: s.cfg.token, repo: repoName(s.cfg), dir: s.cfg.dir ?? '' } : null }
 
 export async function sendReset(email: string) {
   if (!client) return
@@ -160,7 +164,7 @@ export async function setPassword(password: string, current?: string) {
   const { error } = await client.auth.updateUser({ password })
   if (error) throw new Error(`비밀번호를 바꾸지 못했어요 (${error.message})`)
   await deriveKey(password, u.id)
-  const mine = old ?? (() => { const d = deviceConnection(); return d ? { ...d, name: u.name } : null })()
+  const mine: Vault | null = old ?? (() => { const d = deviceConnection(); return d && getState().shared ? { ...d, name: u.name } : null })()
   if (mine) { await writeVault(mine); setState({ auth: 'in' }) } else setState({ auth: 'setup' })
   // Other devices that are still signed in stop being so.
   await client.auth.signOut({ scope: 'others' }).catch(() => {})
