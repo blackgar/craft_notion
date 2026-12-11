@@ -172,7 +172,8 @@ export function numberLabel(n: number, indent = 0) {
   else for (const [v, r] of ROMAN) while (n >= v) { out += r; n -= v }
   return `${out}.`
 }
-const BULLETS = ['•', '◦', '▪']
+/** Drawn shapes, not characters: a character's size and weight differ from font to font. */
+const BULLETS = ['full', 'ring', 'square']
 
 /** Indexes of blocks hidden inside a collapsed toggle. */
 function hiddenSet(blocks: Block[]) {
@@ -195,7 +196,7 @@ function subtreeEnd(blocks: Block[], i: number) {
 
 function Prefix({ b, number, onCheck, onToggle }: { b: Block; number: number; onCheck?: (v: boolean) => void; onToggle?: () => void }) {
   if (b.type === 'todo') return <input type="checkbox" checked={!!b.checked} disabled={!onCheck} onChange={(e) => onCheck?.(e.target.checked)} />
-  if (b.type === 'bullet') return <span className="marker">{BULLETS[(b.indent ?? 0) % 3]}</span>
+  if (b.type === 'bullet') return <span className="marker"><i className={`dot-mark ${BULLETS[(b.indent ?? 0) % 3]}`} /></span>
   if (b.type === 'number') return <span className="marker">{numberLabel(number, b.indent)}</span>
   if (b.type === 'toggle') return <button className="marker arrow" tabIndex={-1} aria-label="토글 열기/닫기" onClick={onToggle}>{b.collapsed ? '▸' : '▾'}</button>
   if (b.type === 'callout') return <span className="marker">💡</span>

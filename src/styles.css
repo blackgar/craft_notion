@@ -326,3 +326,9 @@ kbd { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var
 }
 .qr { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .qr img, .qr video { width: min(280px, 100%); border-radius: 8px; background: #fff; }
+
+/* Bullet shapes: filled circle, ring of the same size, filled square. */
+.block .marker:has(.dot-mark) { display: flex; justify-content: center; align-items: center; height: 1.65em; padding-top: 0; margin-top: 3px; }
+.dot-mark { display: block; width: 7px; height: 7px; box-sizing: border-box; border-radius: 50%; background: currentColor; }
+.dot-mark.ring { background: none; border: 1.5px solid currentColor; }
+.dot-mark.square { border-radius: 1px; }
