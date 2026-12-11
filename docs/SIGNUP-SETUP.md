@@ -76,16 +76,64 @@ Authentication → **Sign In / Providers** (주소: `https://supabase.com/dashbo
 ## 4. 메일을 보낼 곳 정하기 (필수)
 
 Supabase에 기본으로 딸린 메일은 프로젝트 팀원 주소로만, 1시간에 2통까지만 보내요. 가족에게 확인 메일을 보내려면
-직접 쓰는 메일 서비스를 연결해야 해요. 주소 `https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/smtp`로 들어가서(메뉴에서는 Authentication의 Emails 안 SMTP 설정) 직접 쓰는 SMTP를 켜요.
-켜고 나면 1시간에 30통까지 보낼 수 있고, 한도는 Authentication → **Rate Limits** (`https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/rate-limits`)에서 바꿔요.
+내 메일 계정을 Supabase에 연결해야 해요. 여기서는 **개인 Gmail 계정**(`…@gmail.com`)으로 하는 방법을 적어요.
 
-가장 간단한 방법은 Gmail이에요.
+### 4-1. 어떤 Google 계정으로 할지 먼저 확인
 
-1. Google 계정 → 보안 → 2단계 인증을 켜요.
-2. Google 계정 → **앱 비밀번호**에서 하나 만들어요 (16자리).
-3. Supabase에 넣어요: 보내는 사람 주소(Sender email)는 내 Gmail 주소, 보내는 사람 이름(Sender name)은 `Blocknotes`, Host `smtp.gmail.com`, Port `465`, Username 내 Gmail 주소, Password 앱 비밀번호.
+"앱 비밀번호"는 Google 계정의 보안 메뉴에 **보이지 않아요.** 아래 주소로 직접 들어가야 하고, 다음 경우에는 주소로 들어가도 만들 수 없어요 (Google 공식 안내 기준).
 
-앱 비밀번호는 Supabase 화면에만 넣고 다른 곳에는 적지 않아요.
+| 상황 | 해결 |
+|---|---|
+| 2단계 인증이 꺼져 있음 | 4-2에서 켜요 |
+| 회사·학교·단체 계정 (예: 회사 도메인 주소) | 개인 `@gmail.com` 계정으로 해요 |
+| 2단계 인증을 보안 키로만 설정함 | 전화나 인증 앱을 2단계 방법으로 추가해요 |
+| 고급 보호 프로그램을 쓰는 계정 | 다른 개인 계정으로 해요 |
+
+브라우저에 계정이 여러 개 로그인돼 있으면 오른쪽 위 프로필 사진을 눌러 **개인 Gmail 계정**인지 꼭 확인해요.
+회사 계정으로 열면 "찾으시는 설정은 사용 중인 계정에서 사용할 수 없습니다" 같은 안내만 나와요.
+
+### 4-2. 2단계 인증 켜기
+
+1. `https://myaccount.google.com/signinoptions/two-step-verification` 로 들어가요 (메뉴로는 Google 계정 → 보안 → 2단계 인증).
+2. 안내에 따라 전화번호를 넣고 켜요. 이미 켜져 있으면 넘어가요.
+
+### 4-3. 앱 비밀번호 만들기
+
+1. `https://myaccount.google.com/apppasswords` 로 들어가요. 로그인을 한 번 더 요구할 수 있어요.
+2. 앱 이름 칸에 `Blocknotes`처럼 알아볼 이름을 넣고 만들어요.
+3. 16자리 비밀번호가 나와요. 이 창을 닫으면 다시 볼 수 없으니, 창을 열어 둔 채로 4-4로 가요.
+
+- 이 비밀번호는 Supabase 화면에만 넣어요. 채팅이나 문서, 저장소에는 적지 않아요.
+- Google 계정 비밀번호를 바꾸면 앱 비밀번호가 모두 취소돼요. 그때는 새로 만들어 Supabase에 다시 넣어야 메일이 나가요.
+- 지울 때도 같은 주소에서 해요.
+
+### 4-4. Supabase에 넣기
+
+`https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/smtp` 로 들어가서 직접 쓰는 SMTP를 켜고 아래 값을 넣은 뒤 저장해요.
+칸 이름은 화면에 따라 조금 다를 수 있어요. 같은 뜻의 칸에 넣으면 돼요.
+
+| 칸 | 넣을 값 |
+|---|---|
+| 보내는 사람 주소 (Sender email) | 내 Gmail 주소 (다른 주소를 넣으면 Gmail이 거절하거나 바꿔요) |
+| 보내는 사람 이름 (Sender name) | `Blocknotes` |
+| Host | `smtp.gmail.com` |
+| Port | `587` (안 되면 `465`) |
+| Username | 내 Gmail 주소 전체 |
+| Password | 4-3의 16자리 앱 비밀번호 (띄어쓰기 없이) |
+
+켜고 나면 1시간에 30통까지 보낼 수 있어요. 한도는 Authentication → **Rate Limits**
+(`https://supabase.com/dashboard/project/rmtjyvoeajzbgcrpuczz/auth/rate-limits`)에서 바꿔요.
+
+### 4-5. 잘 되는지 확인
+
+1. 앱의 로그인 화면에서 **비밀번호를 잊었어요**에 내 이메일을 넣어요.
+2. 재설정 메일이 오면 연결된 거예요 (링크는 누르지 않아도 돼요. 누르면 비밀번호를 새로 정하게 돼요).
+3. 안 오면 스팸함을 보고, Supabase의 Logs → Auth에서 오류를 확인해요. 인증 오류면 Username과 앱 비밀번호를 다시 넣어요.
+
+### Gmail을 쓸 수 없다면
+
+개인 Gmail 계정이 없거나 쓰고 싶지 않으면, Supabase 공식 문서가 꼽는 메일 서비스(Resend, Brevo, AWS SES, Postmark, SendGrid, ZeptoMail) 중 하나에 가입해
+그 서비스가 알려 주는 Host·Port·Username·Password를 4-4의 칸에 넣으면 돼요. 이런 서비스는 대개 내 소유의 도메인을 인증해야 다른 사람에게 메일을 보낼 수 있어요.
 
 ## 5. 초대하는 순서
 
