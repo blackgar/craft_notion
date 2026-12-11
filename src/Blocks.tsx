@@ -611,11 +611,19 @@ export function PageLink({ b, patch, pages, readOnly }: Props & { pages: Record<
   )
 }
 
-export function Comments(props: { list: Comment[]; author: string; inline?: boolean; onChange: (list: Comment[]) => void; onClose: () => void }) {
+/** `onChange` gets a function of the comments as they are when it runs, so a late "put back" never drops a comment written meanwhile. */
+export function Comments(props: { list: Comment[]; author: string; inline?: boolean; onChange: (fn: (list: Comment[]) => Comment[]) => void; onClose: () => void }) {
+  // Deleting one comment or resolving all of them can be undone from the toast: they go back in time order.
+  const drop = (gone: Comment[], text: string) => {
+    const ids = new Set(gone.map((c) => c.id))
+    props.onChange((list) => list.filter((c) => !ids.has(c.id)))
+    toast(text, () => props.onChange((list) => [...list.filter((c) => !ids.has(c.id)), ...gone].sort((a, b) => a.at - b.at)))
+  }
   const [text, setText] = useState('')
   const add = () => {
     if (!text.trim()) return
-    props.onChange([...props.list, { id: uid(), text: text.trim(), by: props.author, at: Date.now() }])
+    const c = { id: uid(), text: text.trim(), by: props.author, at: Date.now() }
+    props.onChange((list) => [...list, c])
     setText('')
   }
   const when = (t: number) => new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -623,7 +631,7 @@ export function Comments(props: { list: Comment[]; author: string; inline?: bool
     <div className={`comments${props.inline ? ' inline' : ''}`}>
       {props.list.map((c) => (
         <div key={c.id} className="comment">
-          <div><b>{c.by}</b> <small className="muted">{when(c.at)}</small><button title="댓글 삭제" aria-label={`${c.by}의 댓글 삭제`} onClick={() => props.onChange(props.list.filter((x) => x.id !== c.id))}>×</button></div>
+          <div><b>{c.by}</b> <small className="muted">{when(c.at)}</small><button title="댓글 삭제" aria-label={`${c.by}의 댓글 삭제`} onClick={() => drop([c], '댓글을 지웠어요.')}>×</button></div>
           <p>{c.text}</p>
         </div>
       ))}
@@ -632,7 +640,7 @@ export function Comments(props: { list: Comment[]; author: string; inline?: bool
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add(); if (e.key === 'Escape') props.onClose() }} />
         <button className="primary" aria-label="댓글 보내기" disabled={!text.trim()} onClick={add}>↑</button>
       </div>
-      {props.list.length > 0 && <button className="resolve" onClick={() => { props.onChange([]); props.onClose() }}>✓ 해결하고 닫기</button>}
+      {props.list.length > 0 && <button className="resolve" onClick={() => { drop(props.list, `댓글 ${props.list.length}개를 해결로 닫았어요.`); props.onClose() }}>✓ 해결하고 닫기</button>}
     </div>
   )
 }

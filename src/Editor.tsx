@@ -914,7 +914,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
         }}
       />
       {(pageTalk || !!page.comments?.length) && (
-        <Comments inline list={page.comments ?? []} author={author} onChange={(list) => updatePage(page.id, (p) => ({ ...p, comments: list.length ? list : undefined }))} onClose={() => setPageTalk(false)} />
+        <Comments inline list={page.comments ?? []} author={author} onChange={(fn) => updatePage(page.id, (p) => { const list = fn(p.comments ?? []); return { ...p, comments: list.length ? list : undefined } })} onClose={() => setPageTalk(false)} />
       )}
       {locked ? <ReadOnlyBlocks blocks={blocks} /> : blocks.map((b, i) => {
         if (hidden.has(i)) return null
@@ -982,7 +982,7 @@ export function Editor({ page, focusBlock }: { page: Page; focusBlock?: string }
             {b.comments?.length ? <button className="cbadge" title="댓글 보기" onClick={() => setCommenting(b.id)}>💬 {b.comments.length}</button> : null}
             {commenting === b.id && (
               <>
-                <Comments list={b.comments ?? []} author={author} onChange={(list) => patch(b.id, { comments: list.length ? list : undefined })} onClose={() => setCommenting(null)} />
+                <Comments list={b.comments ?? []} author={author} onChange={(fn) => change((bs) => bs.map((x) => { if (x.id !== b.id) return x; const list = fn(x.comments ?? []); return { ...x, comments: list.length ? list : undefined, updatedAt: Date.now() } }))} onClose={() => setCommenting(null)} />
               </>
             )}
             {menu?.kind === 'block' && menu.id === b.id && (

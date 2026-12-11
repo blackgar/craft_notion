@@ -174,7 +174,7 @@ function Workspace({ pageId, blockId }: { pageId?: string; blockId?: string }) {
       {panel === 'search' && <Search pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'trash' && <Trash pages={pages} onClose={() => setPanel(null)} />}
       {panel === 'move' && page && <Move page={page} pages={pages} onClose={() => setPanel(null)} />}
-      {panel === 'share' && page && <Share page={page} onClose={() => setPanel(null)} />}
+      {panel === 'share' && page && <Share page={page} onClose={() => setPanel(null)} onSettings={() => setPanel('settings')} />}
     </div>
   )
 }
@@ -846,13 +846,18 @@ function LinkDevice({ code }: { code: string }) {
   )
 }
 
-function Share({ page, onClose }: { page: Page; onClose: () => void }) {
+function Share({ page, onClose, onSettings }: { page: Page; onClose: () => void; onSettings: () => void }) {
   const cfg = useStore((s) => s.cfg)
   const a = useAction()
   const url = cfg && page.shareId ? shareUrl(cfg, page.shareId) : ''
   const hasShared = useStore((s) => !!s.shared)
   const me = useStore((s) => s.user?.id)
-  if (!cfg) return <Modal title="공유" onClose={onClose}><p>공유하려면 먼저 설정에서 GitHub를 연결하세요.</p></Modal>
+  if (!cfg) return (
+    <Modal title="공유" onClose={onClose}>
+      <p>공유하려면 먼저 GitHub 저장소를 연결해야 해요. 연결하면 이 페이지를 구성원과 나누거나 링크로 공개할 수 있어요.</p>
+      <div className="line"><button className="primary" onClick={onSettings}>GitHub 연결하기</button></div>
+    </Modal>
+  )
   const now = !page.space ? 'none' : page.access === 'view' ? 'view' : 'edit'
   const mine = !page.owner || !me || page.owner === me
   const set = (to: 'none' | 'view' | 'edit') => a.run(async () => {
